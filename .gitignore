@@ -5,3 +5,10 @@
 app/local-recipes/node_modules/
 app/local-recipes/build/
 static/
+
+# Go binaries built in the repo root (go build ./cmd/...)
+/server
+/mcpserver
+/local-recipes
+/local-recipes-mcpserver
+/data/
