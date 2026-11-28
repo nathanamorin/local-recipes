@@ -2932,3 +2932,99 @@ textarea:disabled {
 .cover.has-photo {
   background: var(--surface-2);
 }
+
+/* Shopping: editable amounts */
+.shop-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.shop-row .check-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.amount-view {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding-top: 8px;
+  flex: none;
+}
+
+.amount-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.amount-btn svg {
+  opacity: 0.45;
+}
+
+.amount-btn:hover {
+  background: var(--accent-soft);
+}
+
+.amount-btn:hover svg {
+  opacity: 0.9;
+}
+
+.amount-btn.is-edited {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+}
+
+.amount-btn.is-empty {
+  color: var(--muted);
+  border: 1px dashed var(--border-strong);
+}
+
+.amount-hint {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.amount-hint .link-button {
+  font-size: 0.72rem;
+}
+
+.amount-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  flex: none;
+}
+
+.amount-edit input {
+  width: 76px;
+  min-height: 34px;
+  padding: 4px 8px;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.amount-unit {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.shop-row.is-checked .amount-btn {
+  color: var(--muted);
+  text-decoration: line-through;
+}

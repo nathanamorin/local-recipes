@@ -8,6 +8,13 @@ import { Icon } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui'
 
+// The numeric suggestion, rounded up the same way buyAmount displays it.
+function suggestedNumber(q, unit) {
+  if (!q) return 0
+  if (usesFractions(unit)) return Math.ceil(q * 8 - 1e-6) / 8
+  return q >= 10 ? Math.ceil(q - 1e-6) : Math.ceil(q * 100 - 1e-6) / 100
+}
+
 // Round purchase amounts up so the list never under-buys: kitchen units
 // to the next ⅛ (0.96 cup -> 1 cup), others to whole numbers from 10 up.
 function buyAmount(q, unit) {
@@ -72,8 +79,118 @@ function useStoredSet(key) {
   return [set, toggle, (ids) => setSet((prev) => new Set([...prev].filter((x) => !ids.includes(x))))]
 }
 
-function ShoppingRow({ item, checked, onToggle }) {
-  const amount = buyAmount(item.quantity, item.unit)
+// Edited "how much I'll actually buy" amounts, per week, by ingredient ID.
+function useStoredAmounts(key) {
+  const read = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || '{}')
+      return v && typeof v === 'object' ? v : {}
+    } catch {
+      return {}
+    }
+  }
+  const [amounts, setAmounts] = useState(read)
+  useEffect(() => setAmounts(read()), [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(amounts))
+    } catch {
+      /* storage unavailable: edits just won't persist */
+    }
+  }, [key, amounts])
+  const set = (id, value) =>
+    setAmounts((prev) => {
+      const next = { ...prev }
+      if (value === null) delete next[id]
+      else next[id] = value
+      return next
+    })
+  const clear = (ids) =>
+    setAmounts((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(id))))
+  return [amounts, set, clear]
+}
+
+function exactAmount(q, unit) {
+  const u = displayUnit(unit)
+  const amount = formatQuantity(q, unit) || String(Math.round(q * 100) / 100)
+  return u ? `${amount} ${u}` : amount
+}
+
+// The amount to buy: tap to change it to what you'll actually buy (pack
+// sizes); Enter/blur saves, Escape cancels, Reset restores the suggestion.
+function AmountEditor({ item, override, onChange }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const suggested = buyAmount(item.quantity, item.unit)
+  const edited = override !== undefined
+  const unit = displayUnit(item.unit)
+  const label = edited ? exactAmount(override, item.unit) : suggested || (item.tracked ? 'Restock' : 'Set amount')
+
+  const start = () => {
+    const current = edited ? override : item.quantity > 0 ? suggestedNumber(item.quantity, item.unit) : ''
+    setDraft(current === '' ? '' : String(Math.round(current * 100) / 100))
+    setEditing(true)
+  }
+  const commit = () => {
+    setEditing(false)
+    const v = draft.trim()
+    if (v === '') return
+    const n = Number(v)
+    if (!Number.isFinite(n) || n < 0) return
+    // Typing the suggestion back in is the same as no edit.
+    onChange(item.quantity > 0 && Math.abs(n - suggestedNumber(item.quantity, item.unit)) < 1e-9 ? null : n)
+  }
+
+  if (editing) {
+    return (
+      <span className="amount-edit">
+        <input
+          autoFocus
+          inputMode="decimal"
+          aria-label={`Amount of ${item.name} to buy${unit ? ` (${unit})` : ''}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value.replace(/[^\d.]/g, ''))}
+          onFocus={(e) => e.target.select()}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              e.currentTarget.blur()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              setEditing(false)
+            }
+          }}
+        />
+        {unit && <span className="amount-unit">{unit}</span>}
+      </span>
+    )
+  }
+  return (
+    <span className="amount-view">
+      <button
+        type="button"
+        className={`amount-btn ${edited ? 'is-edited' : ''} ${!suggested && !edited ? 'is-empty' : ''}`}
+        onClick={start}
+        aria-label={`${item.name}: buy ${label}. Change amount`}
+        title="Change amount"
+      >
+        {label}
+        <Icon name="pencil" size={12} />
+      </button>
+      {edited && (
+        <span className="amount-hint">
+          {suggested ? `suggested ${suggested}` : 'edited'} ·{' '}
+          <button type="button" className="link-button" onClick={() => onChange(null)}>
+            Reset
+          </button>
+        </span>
+      )}
+    </span>
+  )
+}
+
+function ShoppingRow({ item, checked, onToggle, override, onAmountChange }) {
   const why = reasonText(item)
   return (
     <li className={`shop-row ${checked ? 'is-checked' : ''}`}>
@@ -85,7 +202,6 @@ function ShoppingRow({ item, checked, onToggle }) {
         <span className="shop-text">
           <span className="shop-line">
             <span className="shop-name">{item.name}</span>
-            <span className="shop-amount">{amount || (item.tracked ? 'Restock' : '')}</span>
           </span>
           {why && <span className="shop-why">{why}</span>}
           {item.unconverted && item.unconverted.length > 0 && (
@@ -97,6 +213,7 @@ function ShoppingRow({ item, checked, onToggle }) {
           )}
         </span>
       </label>
+      <AmountEditor item={item} override={override} onChange={onAmountChange} />
     </li>
   )
 }
@@ -114,6 +231,11 @@ export default function Shopping() {
   const key = `shopping:${from}:${to}`
   const { data: list, error, loading, reload } = useResource(key, () => api.getShoppingList(from, to))
   const [checked, toggle, uncheck] = useStoredSet(`shopping-checked:${to}`)
+  const [amounts, setAmount, clearAmounts] = useStoredAmounts(`shopping-amounts:${to}`)
+  // What gets added to the pantry is exactly what the row shows: your
+  // edited amount, otherwise the rounded-up suggestion.
+  const qtyOf = (i) =>
+    amounts[i.ingredient_id] !== undefined ? amounts[i.ingredient_id] : suggestedNumber(i.quantity, i.unit)
   const [adding, setAdding] = useState(false)
   const [showUntracked, setShowUntracked] = useState(true)
 
@@ -133,20 +255,21 @@ export default function Shopping() {
   }, [toBuy])
 
   const checkedItems = [...toBuy, ...untracked].filter((i) => checked.has(i.ingredient_id))
-  const addable = checkedItems.filter((i) => i.quantity > 0)
+  const addable = checkedItems.filter((i) => qtyOf(i) > 0)
   const remaining = toBuy.filter((i) => !checked.has(i.ingredient_id)).length
 
   const addToPantry = async () => {
     setAdding(true)
     try {
-      for (const i of addable) await api.adjustStock(i.ingredient_id, i.quantity, i.unit)
+      for (const i of addable) await api.adjustStock(i.ingredient_id, qtyOf(i), i.unit)
       uncheck(checkedItems.map((i) => i.ingredient_id))
+      clearAmounts(checkedItems.map((i) => i.ingredient_id))
       invalidate('ingredients')
       invalidate('shopping')
       const unknown = checkedItems.length - addable.length
       toast(
         `Added ${pluralize(addable.length, 'item')} to your pantry` +
-          (unknown ? ` · set amounts for ${unknown} in Pantry` : ''),
+          (unknown ? ` · ${unknown} had no amount (tap the amount to set one)` : ''),
       )
     } catch (e) {
       toast(e.message, { tone: 'error' })
@@ -221,7 +344,14 @@ export default function Shopping() {
           </h2>
           <ul className="card shop-list">
             {items.map((i) => (
-              <ShoppingRow key={i.ingredient_id} item={i} checked={checked.has(i.ingredient_id)} onToggle={() => toggle(i.ingredient_id)} />
+              <ShoppingRow
+                key={i.ingredient_id}
+                item={i}
+                checked={checked.has(i.ingredient_id)}
+                onToggle={() => toggle(i.ingredient_id)}
+                override={amounts[i.ingredient_id]}
+                onAmountChange={(v) => setAmount(i.ingredient_id, v)}
+              />
             ))}
           </ul>
         </section>
@@ -238,7 +368,14 @@ export default function Shopping() {
               <p className="muted shop-group-desc">Not tracked in your pantry, so we can't tell if you have enough.</p>
               <ul className="card shop-list">
                 {untracked.map((i) => (
-                  <ShoppingRow key={i.ingredient_id} item={i} checked={checked.has(i.ingredient_id)} onToggle={() => toggle(i.ingredient_id)} />
+                  <ShoppingRow
+                key={i.ingredient_id}
+                item={i}
+                checked={checked.has(i.ingredient_id)}
+                onToggle={() => toggle(i.ingredient_id)}
+                override={amounts[i.ingredient_id]}
+                onAmountChange={(v) => setAmount(i.ingredient_id, v)}
+              />
                 ))}
               </ul>
             </>
