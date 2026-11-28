@@ -173,6 +173,8 @@ func registerTools(s *server.MCPServer, d deps) {
 	s.AddTool(shoppingListTool(), shoppingListHandler(db))
 	s.AddTool(logIngredientStockTool(), logIngredientStockHandler(db))
 	s.AddTool(changeIngredientUnitTool(), changeIngredientUnitHandler(db))
+	s.AddTool(updatePantryItemTool(), updatePantryItemHandler(db))
+	s.AddTool(deletePantryItemTool(), deletePantryItemHandler(db))
 	s.AddTool(listIngredientsTool(), listIngredientsHandler(db))
 	s.AddTool(listLowStockTool(), listLowStockHandler(db))
 	s.AddTool(listRecipesTool(), listRecipesHandler(db))

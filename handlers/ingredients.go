@@ -84,11 +84,51 @@ func (h *Handler) AddIngredient(c echo.Context) error {
 // @Success      200  {object}  map[string]string
 // @Router       /ingredients/{ingredient_id} [delete]
 func (h *Handler) DeleteIngredient(c echo.Context) error {
-	if err := recipes.DeleteIngredient(h.db, currentUserID(c), c.Param("ingredient_id")); err != nil {
-		klog.Errorf("error deleting ingredient: %s", err)
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "error deleting ingredient"})
+	err := recipes.RemoveIngredient(h.db, currentUserID(c), c.Param("ingredient_id"))
+	var inUse *recipes.ErrIngredientInUse
+	switch {
+	case err == nil:
+		return c.JSON(http.StatusOK, map[string]string{"status": "success"})
+	case errors.As(err, &inUse):
+		return c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "recipes": inUse.Recipes})
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "ingredient not found"})
 	}
-	return c.JSON(http.StatusOK, map[string]string{"status": "success"})
+	klog.Errorf("error deleting ingredient: %s", err)
+	return c.JSON(http.StatusInternalServerError, map[string]string{"error": "error deleting ingredient"})
+}
+
+type updateIngredientRequest struct {
+	Name     *string `json:"name"`
+	Category *string `json:"category"`
+	Merge    bool    `json:"merge"`
+}
+
+// UpdateIngredient godoc
+// @Summary      Rename / recategorize a pantry item (optionally merging into an existing one)
+// @Description  Renaming onto another item's name returns 409 with that item's id/name unless merge is true; merging repoints recipe lines and adds the stock together (converted to the target's unit).
+// @Tags         ingredients
+// @Accept       json
+// @Produce      json
+// @Param        ingredient_id  path  string                   true  "Ingredient ID"
+// @Param        body           body  updateIngredientRequest  true  "Fields to change"
+// @Success      200  {object}  recipes.Ingredient
+// @Router       /ingredients/{ingredient_id} [patch]
+func (h *Handler) UpdateIngredient(c echo.Context) error {
+	var req updateIngredientRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+	ing, err := recipes.UpdateIngredient(h.db, currentUserID(c), c.Param("ingredient_id"),
+		recipes.IngredientUpdate{Name: req.Name, Category: req.Category, Merge: req.Merge})
+	var exists *recipes.ErrIngredientExists
+	if errors.As(err, &exists) {
+		return c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "existing": map[string]string{"id": exists.ID, "name": exists.Name}})
+	}
+	if err != nil {
+		return stockError(c, err, "error updating ingredient")
+	}
+	return c.JSON(http.StatusOK, ing)
 }
 
 type stockAdjustRequest struct {

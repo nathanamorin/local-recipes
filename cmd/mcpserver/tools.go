@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -297,6 +298,89 @@ func searchRecipesHandler(db *gorm.DB) server.ToolHandlerFunc {
 			res = []recipes.RecipeMatch{}
 		}
 		return structuredResult(map[string]any{"recipes": res})
+	}
+}
+
+// --- update_pantry_item ---
+
+type updatePantryItemArgs struct {
+	Ingredient string  `json:"ingredient" jsonschema:"Current name of the pantry ingredient"`
+	NewName    *string `json:"new_name,omitempty" jsonschema:"Rename it to this"`
+	Category   *string `json:"category,omitempty" jsonschema:"Set its category, e.g. 'dairy', 'produce', 'pantry'"`
+	Merge      bool    `json:"merge,omitempty" jsonschema:"If new_name is already another pantry item, merge this one into it: recipes using it are updated and stock is added together. Required for that case"`
+}
+
+func updatePantryItemTool() mcp.Tool {
+	return mcp.NewTool("update_pantry_item",
+		mcp.WithDescription("Rename and/or recategorize a pantry ingredient. Renaming onto an existing item's name (e.g. 'egg' -> 'eggs') requires merge: true, which combines the two: recipe lines move over and stock is added (converted to the existing item's unit). Use change_ingredient_unit to change its unit."),
+		mcp.WithInputSchema[updatePantryItemArgs](),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithOpenWorldHintAnnotation(false),
+	)
+}
+
+func updatePantryItemHandler(db *gorm.DB) server.ToolHandlerFunc {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, err := userIDFromContext(ctx)
+		if err != nil {
+			return toolError(err)
+		}
+		var args updatePantryItemArgs
+		if err := request.BindArguments(&args); err != nil {
+			return toolError(err)
+		}
+		if args.NewName == nil && args.Category == nil {
+			return toolError(fmt.Errorf("give new_name and/or category"))
+		}
+		ing, err := recipes.FindIngredientByName(db, userID, args.Ingredient)
+		if err != nil {
+			return toolError(fmt.Errorf("no pantry ingredient named %q (see list_ingredients)", args.Ingredient))
+		}
+		updated, err := recipes.UpdateIngredient(db, userID, ing.ID, recipes.IngredientUpdate{Name: args.NewName, Category: args.Category, Merge: args.Merge})
+		var exists *recipes.ErrIngredientExists
+		if errors.As(err, &exists) {
+			return toolError(fmt.Errorf("%q already exists as a pantry item; call again with merge: true to combine them", exists.Name))
+		}
+		if err != nil {
+			return toolError(err)
+		}
+		return structuredResult(updated)
+	}
+}
+
+// --- delete_pantry_item ---
+
+type deletePantryItemArgs struct {
+	Ingredient string `json:"ingredient" jsonschema:"Name of the pantry ingredient to delete"`
+}
+
+func deletePantryItemTool() mcp.Tool {
+	return mcp.NewTool("delete_pantry_item",
+		mcp.WithDescription("Delete a pantry ingredient (and its stock). Only allowed when no recipe uses it; otherwise it fails and lists the recipes - remove it from them first, or merge it into another item with update_pantry_item."),
+		mcp.WithInputSchema[deletePantryItemArgs](),
+		mcp.WithDestructiveHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(false),
+	)
+}
+
+func deletePantryItemHandler(db *gorm.DB) server.ToolHandlerFunc {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, err := userIDFromContext(ctx)
+		if err != nil {
+			return toolError(err)
+		}
+		var args deletePantryItemArgs
+		if err := request.BindArguments(&args); err != nil {
+			return toolError(err)
+		}
+		ing, err := recipes.FindIngredientByName(db, userID, args.Ingredient)
+		if err != nil {
+			return toolError(fmt.Errorf("no pantry ingredient named %q (see list_ingredients)", args.Ingredient))
+		}
+		if err := recipes.RemoveIngredient(db, userID, ing.ID); err != nil {
+			return toolError(err)
+		}
+		return structuredResult(map[string]any{"deleted": ing.Name})
 	}
 }
 

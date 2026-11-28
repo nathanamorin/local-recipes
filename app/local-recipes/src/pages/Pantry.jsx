@@ -81,9 +81,18 @@ function usePantryMutations() {
       }))
       return run(api.changeIngredientUnit(ing.id, { unit, quantity, threshold }), `${ing.name} now tracked in ${unit || 'count'}`)
     },
-    remove: (ing) => {
-      setCached('ingredients', (list) => (list || []).filter((i) => i.id !== ing.id))
-      return run(api.deleteIngredient(ing.id), `Removed ${ing.name}`)
+    // Not optimistic: items used by recipes are refused (409) and must stay.
+    remove: async (ing) => {
+      try {
+        await api.deleteIngredient(ing.id)
+        setCached('ingredients', (list) => (list || []).filter((i) => i.id !== ing.id))
+        toast(`Removed ${ing.name}`)
+      } catch (e) {
+        toast(e.message, { tone: 'error', duration: 8000 })
+      } finally {
+        invalidate('ingredients')
+        invalidate('shopping')
+      }
     },
   }
 }
@@ -251,7 +260,7 @@ function EditStockDialog({ ing, onClose, mutations }) {
           onClose()
         }}
         title={`Remove ${ing.name}?`}
-        message="It will be removed from your pantry. Recipes that use it keep their ingredient lists."
+        message="It will be removed from your pantry. Items that recipes still use can't be deleted - you'll be told which recipes."
         confirmLabel="Remove"
       />
     </>
