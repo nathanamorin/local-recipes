@@ -1,6 +1,9 @@
 package recipes
 
 import (
+	"errors"
+	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -85,38 +88,70 @@ func DeleteIngredient(db *gorm.DB, userID, ingredientID string) error {
 	})
 }
 
+// ErrIncompatibleUnit is returned when a quantity's unit can't be
+// converted to the pantry item's unit (e.g. cups vs grams - converting
+// needs the ingredient's density).
+var ErrIncompatibleUnit = errors.New("incompatible units")
+
 // SetStock sets an ingredient's absolute on-hand quantity (as opposed to
 // AdjustStock's relative delta), e.g. after a shelf/pantry recount.
+// unit is the unit of quantity: it's converted into the item's unit (use
+// ChangeIngredientUnit to change the unit the item is tracked in).
 func SetStock(db *gorm.DB, userID, ingredientID string, quantity float64, unit string) (*IngredientStock, error) {
 	return upsertStock(db, userID, ingredientID, quantity, unit, false)
 }
 
 // AdjustStock changes an ingredient's on-hand quantity by delta (negative
 // to consume/use up, positive to add from a grocery run), clamping the
-// result at zero. This is the primary way the MCP "log ingredient" tool
-// and the web UI both record stock changes, since most real-world updates
-// ("used 2 cups", "bought another dozen") are naturally relative rather
-// than absolute.
+// result at zero. delta is in unit, which is converted into the item's
+// unit ("used 2 cups" against stock tracked in ml works; against grams
+// it's ErrIncompatibleUnit rather than a silently relabeled quantity).
 func AdjustStock(db *gorm.DB, userID, ingredientID string, delta float64, unit string) (*IngredientStock, error) {
 	return upsertStock(db, userID, ingredientID, delta, unit, true)
 }
 
+// roundQty trims float noise from unit conversions (2.6455471 lb -> 2.6455).
+func roundQty(q float64) float64 {
+	return math.Round(q*10000) / 10000
+}
+
 func upsertStock(db *gorm.DB, userID, ingredientID string, amount float64, unit string, relative bool) (*IngredientStock, error) {
+	var ing Ingredient
+	if err := db.Where("user_id = ? AND id = ?", userID, ingredientID).First(&ing).Error; err != nil {
+		return nil, err
+	}
+	unit = strings.TrimSpace(unit)
 	var stock IngredientStock
 	err := db.Where("user_id = ? AND ingredient_id = ?", userID, ingredientID).First(&stock).Error
 	switch err {
 	case nil:
+		current := stock.Unit
+		if current == "" {
+			current = ing.DefaultUnit
+		}
+		switch {
+		case unit == "" || sameUnit(unit, current):
+			// already in the item's unit
+		case stock.QuantityOnHand == 0 && stock.LowStockThreshold == 0 && stock.Unit == "":
+			// Nothing tracked yet: adopt the caller's unit.
+			current = unit
+		default:
+			converted, ok := convertQuantity(amount, unit, current)
+			if !ok {
+				return nil, fmt.Errorf("%w: can't convert %s to %s (the unit %s is tracked in)", ErrIncompatibleUnit, unitLabel(unit), unitLabel(current), ing.Name)
+			}
+			amount = converted
+		}
 		if relative {
 			stock.QuantityOnHand += amount
 		} else {
 			stock.QuantityOnHand = amount
 		}
+		stock.QuantityOnHand = roundQty(stock.QuantityOnHand)
 		if stock.QuantityOnHand < 0 {
 			stock.QuantityOnHand = 0
 		}
-		if unit != "" {
-			stock.Unit = unit
-		}
+		stock.Unit = current
 		stock.UpdatedAt = time.Now()
 		if err := db.Save(&stock).Error; err != nil {
 			return nil, err
@@ -127,11 +162,14 @@ func upsertStock(db *gorm.DB, userID, ingredientID string, amount float64, unit 
 		if relative && qty < 0 {
 			qty = 0
 		}
+		if unit == "" {
+			unit = ing.DefaultUnit
+		}
 		stock = IngredientStock{
 			ID:             uuid.NewString(),
 			UserID:         userID,
 			IngredientID:   ingredientID,
-			QuantityOnHand: qty,
+			QuantityOnHand: roundQty(qty),
 			Unit:           unit,
 			UpdatedAt:      time.Now(),
 		}
@@ -142,6 +180,97 @@ func upsertStock(db *gorm.DB, userID, ingredientID string, amount float64, unit 
 	default:
 		return nil, err
 	}
+}
+
+// UnitChange describes (or, for a dry run, previews) changing the unit a
+// pantry item is tracked in.
+type UnitChange struct {
+	IngredientID string `json:"ingredient_id"`
+	FromUnit     string `json:"from_unit"`
+	ToUnit       string `json:"to_unit"`
+	// Converted is false when the old quantity couldn't be converted
+	// exactly (cups <-> grams); the caller then has to supply it.
+	Converted bool     `json:"converted"`
+	Quantity  *float64 `json:"quantity,omitempty"`
+	Threshold *float64 `json:"threshold,omitempty"`
+	Tracked   bool     `json:"tracked"`
+}
+
+// ChangeIngredientUnit switches the unit an ingredient is tracked in. Its
+// on-hand quantity and low-stock threshold are converted when the units
+// are compatible; otherwise quantity must be supplied (threshold defaults
+// to 0). quantity/threshold, when given, are taken as-is in the new unit.
+// With dryRun nothing is written - use it to preview the conversion.
+func ChangeIngredientUnit(db *gorm.DB, userID, ingredientID, newUnit string, quantity, threshold *float64, dryRun bool) (*UnitChange, error) {
+	newUnit = strings.TrimSpace(newUnit)
+	if len(newUnit) > 32 {
+		return nil, fmt.Errorf("unit is too long")
+	}
+	var ing Ingredient
+	if err := db.Where("user_id = ? AND id = ?", userID, ingredientID).First(&ing).Error; err != nil {
+		return nil, err
+	}
+	var stock IngredientStock
+	err := db.Where("user_id = ? AND ingredient_id = ?", userID, ingredientID).First(&stock).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	hasStock := err == nil
+	from := ing.DefaultUnit
+	if hasStock && stock.Unit != "" {
+		from = stock.Unit
+	}
+	change := &UnitChange{IngredientID: ing.ID, FromUnit: from, ToUnit: newUnit, Tracked: hasStock, Converted: true}
+
+	if hasStock {
+		q, qok := convertQuantity(stock.QuantityOnHand, from, newUnit)
+		t, tok := convertQuantity(stock.LowStockThreshold, from, newUnit)
+		change.Converted = qok && tok
+		if quantity != nil {
+			q = *quantity
+		} else if !qok {
+			if !dryRun {
+				return nil, fmt.Errorf("%w: can't convert %s to %s - give the amount you have in %s", ErrIncompatibleUnit, unitLabel(from), unitLabel(newUnit), unitLabel(newUnit))
+			}
+			q = 0
+		}
+		if threshold != nil {
+			t = *threshold
+		} else if !tok {
+			t = 0
+		}
+		if q < 0 || t < 0 {
+			return nil, fmt.Errorf("quantities can't be negative")
+		}
+		q, t = roundQty(q), roundQty(t)
+		if change.Converted || quantity != nil {
+			change.Quantity = &q
+		}
+		change.Threshold = &t
+		if dryRun {
+			return change, nil
+		}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&IngredientStock{}).Where("id = ?", stock.ID).Updates(map[string]interface{}{
+				"unit": newUnit, "quantity_on_hand": q, "low_stock_threshold": t, "updated_at": time.Now(),
+			}).Error; err != nil {
+				return err
+			}
+			return tx.Model(&Ingredient{}).Where("id = ?", ing.ID).Update("default_unit", newUnit).Error
+		})
+		if err != nil {
+			return nil, err
+		}
+		return change, nil
+	}
+
+	if dryRun {
+		return change, nil
+	}
+	if err := db.Model(&Ingredient{}).Where("id = ?", ing.ID).Update("default_unit", newUnit).Error; err != nil {
+		return nil, err
+	}
+	return change, nil
 }
 
 // SetLowStockThreshold sets the quantity at or below which an ingredient

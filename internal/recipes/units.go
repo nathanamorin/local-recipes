@@ -33,6 +33,7 @@ func registerUnit(info unitInfo, aliases ...string) {
 
 func init() {
 	registerUnit(unitInfo{dimCount, 1, ""}, "", "count", "counts", "whole", "each", "ea", "piece", "pieces", "pc", "pcs", "item", "items")
+	registerUnit(unitInfo{dimCount, 12, "dozen"}, "dozen", "dozens", "doz", "dz")
 	registerUnit(unitInfo{dimVolume, 4.92892, "tsp"}, "tsp", "tsps", "teaspoon", "teaspoons", "t")
 	registerUnit(unitInfo{dimVolume, 14.7868, "tbsp"}, "tbsp", "tbsps", "tbs", "tablespoon", "tablespoons", "T")
 	registerUnit(unitInfo{dimVolume, 29.5735, "fl oz"}, "fl oz", "floz", "fluid ounce", "fluid ounces")
@@ -67,6 +68,13 @@ func sameUnit(a, b string) bool {
 		return ia == ib
 	}
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// CanConvert reports whether quantities in `from` can be expressed exactly
+// in `to` (same dimension, or the same spelling).
+func CanConvert(from, to string) bool {
+	_, ok := convertQuantity(1, from, to)
+	return ok
 }
 
 // convertQuantity converts q from unit `from` to unit `to`. ok is false
