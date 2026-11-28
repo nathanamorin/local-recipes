@@ -74,6 +74,7 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.GET("/me", h.GetCurrentUser)
 
 	g.GET("/recipes", h.ListRecipes)
+	g.GET("/recipes/search", h.SearchRecipes)
 	g.POST("/recipes", h.AddRecipe)
 	g.GET("/recipes/:recipe_id", h.GetRecipe)
 	g.PUT("/recipes/:recipe_id", h.UpdateRecipe)

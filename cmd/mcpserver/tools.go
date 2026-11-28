@@ -256,6 +256,50 @@ func cookRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 	}
 }
 
+// --- search_recipes ---
+
+type searchRecipesArgs struct {
+	Ingredients []string `json:"ingredients,omitempty" jsonschema:"Ingredient terms, e.g. ['chicken', 'lemon']. A term matches any recipe ingredient whose name contains it ('flour' matches 'all-purpose flour'), ignoring case and plurals"`
+	Match       string   `json:"match,omitempty" jsonschema:"'all' (default): every term must match. 'any': at least one"`
+	Query       string   `json:"query,omitempty" jsonschema:"Optional text to match in the recipe title or description"`
+}
+
+func searchRecipesTool() mcp.Tool {
+	return mcp.NewTool("search_recipes",
+		mcp.WithDescription("Search the current user's recipe library by ingredient (e.g. 'what can I make with chicken and lemon?'), optionally also by title/description text. Results include matched_ingredients and are ranked by how many terms matched, then rating. Archived recipes are excluded."),
+		mcp.WithInputSchema[searchRecipesArgs](),
+		readOnly(),
+	)
+}
+
+func searchRecipesHandler(db *gorm.DB) server.ToolHandlerFunc {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, err := userIDFromContext(ctx)
+		if err != nil {
+			return toolError(err)
+		}
+		var args searchRecipesArgs
+		if err := request.BindArguments(&args); err != nil {
+			return toolError(err)
+		}
+		match := strings.ToLower(strings.TrimSpace(args.Match))
+		if match != "" && match != "all" && match != "any" {
+			return toolError(fmt.Errorf("match must be 'all' or 'any'"))
+		}
+		if len(args.Ingredients) == 0 && strings.TrimSpace(args.Query) == "" {
+			return toolError(fmt.Errorf("give at least one ingredient or a query (use list_recipes to see everything)"))
+		}
+		res, err := recipes.SearchRecipes(db, userID, recipes.RecipeSearch{Query: args.Query, Ingredients: args.Ingredients, MatchAny: match == "any"})
+		if err != nil {
+			return toolError(err)
+		}
+		if res == nil {
+			res = []recipes.RecipeMatch{}
+		}
+		return structuredResult(map[string]any{"recipes": res})
+	}
+}
+
 // --- change_ingredient_unit ---
 
 type changeUnitArgs struct {

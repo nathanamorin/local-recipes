@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/nathanamorin/local-recipes/internal/recipes"
@@ -76,6 +77,45 @@ func (r recipeRequest) toInput() recipes.RecipeInput {
 		ImageFileID:  r.ImageFileID,
 		Ingredients:  r.Ingredients,
 	}
+}
+
+type recipeSearchResponse struct {
+	Recipes []recipes.RecipeMatch `json:"recipes"`
+}
+
+// SearchRecipes godoc
+// @Summary      Search recipes by ingredient (and optionally title/description)
+// @Description  A term matches a recipe ingredient whose name contains it ("flour" matches "all-purpose flour"), ignoring case and plural "s". By default every term must match; match=any needs at least one. Results list matched_ingredients and are ranked by terms matched, then rating.
+// @Tags         recipes
+// @Produce      json
+// @Param        ingredient   query  []string  false  "Ingredient term (repeatable)"
+// @Param        ingredients  query  string    false  "Comma-separated ingredient terms"
+// @Param        match        query  string    false  "all (default) or any"
+// @Param        q            query  string    false  "Text to match in title/description"
+// @Success      200  {object}  recipeSearchResponse
+// @Router       /recipes/search [get]
+func (h *Handler) SearchRecipes(c echo.Context) error {
+	terms := c.QueryParams()["ingredient"]
+	for _, t := range strings.Split(c.QueryParam("ingredients"), ",") {
+		if strings.TrimSpace(t) != "" {
+			terms = append(terms, t)
+		}
+	}
+	match := strings.ToLower(c.QueryParam("match"))
+	if match != "" && match != "all" && match != "any" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "match must be all or any"})
+	}
+	res, err := recipes.SearchRecipes(h.db, currentUserID(c), recipes.RecipeSearch{
+		Query: c.QueryParam("q"), Ingredients: terms, MatchAny: match == "any",
+	})
+	if err != nil {
+		klog.Errorf("error searching recipes: %s", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "error searching recipes"})
+	}
+	if res == nil {
+		res = []recipes.RecipeMatch{}
+	}
+	return c.JSON(http.StatusOK, recipeSearchResponse{Recipes: res})
 }
 
 // AddRecipe godoc

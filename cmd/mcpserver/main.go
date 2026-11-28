@@ -176,6 +176,7 @@ func registerTools(s *server.MCPServer, d deps) {
 	s.AddTool(listIngredientsTool(), listIngredientsHandler(db))
 	s.AddTool(listLowStockTool(), listLowStockHandler(db))
 	s.AddTool(listRecipesTool(), listRecipesHandler(db))
+	s.AddTool(searchRecipesTool(), searchRecipesHandler(db))
 }
 
 // toolError wraps err as an MCP tool-level error result (rather than a
