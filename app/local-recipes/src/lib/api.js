@@ -67,4 +67,6 @@ export const api = {
   generateSchedule: (weekStart) =>
     request(`/schedule/generate?week_start=${enc(weekStart)}`, { method: 'POST' }).then((d) => d.meals || []),
   listSchedule: (from, to) => request(`/schedule?from=${enc(from)}&to=${enc(to)}`).then((d) => d.meals || []),
+  setMeal: (meal) => request('/schedule/meals', { method: 'PUT', body: meal }),
+  removeMeal: (id) => request(`/schedule/meals/${enc(id)}`, { method: 'DELETE' }).then((d) => d.removed || []),
 }

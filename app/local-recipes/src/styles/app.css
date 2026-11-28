@@ -2124,11 +2124,36 @@ textarea:disabled {
   min-height: 74px;
   display: flex;
   align-items: center;
+  gap: var(--space-2);
   padding: 0 var(--space-4);
   border-radius: var(--radius);
   border: 1px dashed var(--border-strong);
+  background: transparent;
   color: var(--muted);
   font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.day-empty:hover {
+  border-color: var(--accent);
+  border-style: solid;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.day-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+
+@media (min-width: 761px) {
+  .day-actions {
+    flex-direction: row;
+  }
 }
 
 /* ==========================================================================
@@ -2677,5 +2702,106 @@ textarea:disabled {
 @media (max-width: 760px) {
   .tabbar-link span {
     font-size: 0.68rem;
+  }
+}
+
+/* Meal picker */
+.picker-search {
+  margin-bottom: var(--space-3);
+}
+
+.picker-heading {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+}
+
+.picker-item:hover,
+.picker-item:focus-visible {
+  background: var(--surface-2);
+}
+
+.picker-cover {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 10px;
+  container-type: inline-size;
+}
+
+.picker-cover .cover-initials {
+  font-size: 34cqi;
+}
+
+.picker-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.picker-title {
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.82rem;
+}
+
+.picker-empty {
+  padding: var(--space-4) var(--space-2);
+}
+
+.day-meal-meta {
+  min-width: 0;
+}
+
+.day-meal-meta .pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.day-meal-meta .pill svg {
+  flex: none;
+}
+
+@media (max-width: 760px) {
+  .day-meal-chevron {
+    display: none;
+  }
+  .day-row {
+    gap: var(--space-2);
+  }
+  .day-date {
+    width: 44px;
   }
 }

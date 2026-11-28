@@ -84,4 +84,6 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.PUT("/schedule/config", h.SaveScheduleConfig)
 	g.POST("/schedule/generate", h.GenerateSchedule)
 	g.GET("/schedule", h.ListSchedule)
+	g.PUT("/schedule/meals", h.SetMeal)
+	g.DELETE("/schedule/meals/:meal_id", h.RemoveMeal)
 }

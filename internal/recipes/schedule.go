@@ -1,7 +1,9 @@
 package recipes
 
 import (
+	"database/sql"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -114,8 +116,9 @@ func ListScheduledMeals(db *gorm.DB, userID string, from, to time.Time) ([]Sched
 //     spreadIndices) to have a planned meal at all - the rest are left
 //     unplanned (eating out, skipping, etc).
 //  2. Of those meal days, MealsToCook are chosen (again evenly spread) as
-//     "cook days": a recipe is picked - preferring recipes not cooked
-//     recently, then higher-rated ones - and freshly cooked.
+//     "cook days", each filled with the most overdue recipe (see
+//     pickRecipe): higher-rated recipes have shorter rotation intervals so
+//     they come around more often, and 1-star recipes are never planned.
 //  3. Each other meal day is filled with leftovers from the most recent
 //     preceding cook day, up to LeftoverDays days after it. A meal day
 //     that precedes every cook day this week (e.g. Monday, if the first
@@ -130,12 +133,12 @@ func GenerateWeek(db *gorm.DB, userID string, weekStart time.Time) ([]ScheduledM
 		return nil, err
 	}
 
-	pool, err := recipePoolLeastRecentlyCooked(db, userID)
+	pool, err := recipeCandidates(db, userID, weekStart)
 	if err != nil {
 		return nil, err
 	}
 	if len(pool) == 0 {
-		return nil, fmt.Errorf("no recipes to schedule - add some recipes first")
+		return nil, fmt.Errorf("no recipes to schedule - add some recipes first (archived and 1-star recipes are never planned)")
 	}
 
 	mealDayIdx := spreadIndices(7, cfg.MealsPerWeek)
@@ -157,14 +160,13 @@ func GenerateWeek(db *gorm.DB, userID string, weekStart time.Time) ([]ScheduledM
 
 		var lastCookMealID *string
 		var lastCookDayOffset = -1 // how many days ago (within this loop) the last cook day was
-		recipeCursor := 0
+		usedThisWeek := map[string]bool{}
 
 		for _, dayIdx := range mealDayIdx {
 			date := weekStart.AddDate(0, 0, dayIdx)
 
 			if isCookDay[dayIdx] {
-				recipeID := pool[recipeCursor%len(pool)]
-				recipeCursor++
+				recipeID := pickRecipe(pool, date, usedThisWeek)
 				meal := ScheduledMeal{
 					ID:        uuid.NewString(),
 					UserID:    userID,
@@ -235,31 +237,97 @@ func GenerateWeek(db *gorm.DB, userID string, weekStart time.Time) ([]ScheduledM
 	return created, nil
 }
 
-// recipePoolLeastRecentlyCooked returns userID's recipe IDs ordered with
-// never-or-longest-ago-cooked recipes first, then by highest average
-// rating - so GenerateWeek naturally rotates through the catalog instead
-// of repeating a handful of favorites every week, while still preferring
-// well-rated recipes among equally-fresh choices.
-func recipePoolLeastRecentlyCooked(db *gorm.DB, userID string) ([]string, error) {
+// Rotation intervals by (rounded) average rating: how long after cooking
+// a recipe it's due again. Shorter intervals mean favorites come around
+// more often; unrated recipes sit in the middle so new ones get tried.
+var rotationDays = map[int]float64{
+	5: 14,
+	4: 21,
+	3: 35,
+	2: 56,
+	0: 28, // unrated
+}
+
+// neverCookedDays is how "overdue" a never-cooked recipe counts as - well
+// past any interval, so untried recipes get scheduled soon.
+const neverCookedDays = 365
+
+type recipeCandidate struct {
+	ID         string
+	AvgRating  float64
+	LastCooked *time.Time
+}
+
+func (c recipeCandidate) stars() int {
+	return int(math.Round(c.AvgRating))
+}
+
+// priority is how overdue c is on date, in multiples of its rotation
+// interval (>= 1 means due).
+func (c recipeCandidate) priority(date time.Time) float64 {
+	interval := rotationDays[c.stars()]
+	since := float64(neverCookedDays)
+	if c.LastCooked != nil {
+		since = date.Sub(*c.LastCooked).Hours() / 24
+	}
+	return since / interval
+}
+
+// pickRecipe returns the most overdue candidate for a cook day on date
+// (ties go to the higher-rated, then lower ID for determinism) and marks
+// it cooked on date, so later picks in the same week rotate onward.
+// Recipes in used (already planned this week) are skipped unless every
+// candidate has been used.
+func pickRecipe(pool []recipeCandidate, date time.Time, used map[string]bool) string {
+	allUsed := true
+	for _, c := range pool {
+		if !used[c.ID] {
+			allUsed = false
+			break
+		}
+	}
+	best := -1
+	var bestPriority float64
+	for i, c := range pool {
+		if used[c.ID] && !allUsed {
+			continue
+		}
+		p := c.priority(date)
+		if best == -1 || p > bestPriority+1e-9 ||
+			(math.Abs(p-bestPriority) <= 1e-9 && (c.AvgRating > pool[best].AvgRating ||
+				(c.AvgRating == pool[best].AvgRating && c.ID < pool[best].ID))) {
+			best, bestPriority = i, p
+		}
+	}
+	d := date
+	pool[best].LastCooked = &d
+	used[pool[best].ID] = true
+	return pool[best].ID
+}
+
+// recipeCandidates returns userID's schedulable recipes - not archived and
+// not rated 1 star - with their average rating and the last date each was
+// cooked (non-leftover) before weekStart. Meals in or after the week being
+// generated are ignored so regenerating a week doesn't count the meals it
+// is replacing (or later planned weeks) as recent history.
+func recipeCandidates(db *gorm.DB, userID string, weekStart time.Time) ([]recipeCandidate, error) {
 	var rows []struct {
 		ID string
-		// LastCooked is scanned as interface{} rather than time.Time/
-		// sql.NullTime because its source column is a MAX(date) inside a
-		// subquery - Postgres' driver hands that back as a native
-		// time.Time, but some other database/sql drivers (notably the
-		// pure-Go SQLite driver this package's tests use) return a plain
-		// string for computed/aggregate date columns instead. See
-		// parseLastCooked below for the portable conversion.
-		LastCooked interface{}
+		// LastCooked is MAX(date) cast to text and parsed in Go: GORM
+		// won't scan the aggregate into an interface{} field (it silently
+		// stays nil), and drivers disagree on its native type (Postgres
+		// returns a date, the SQLite test driver a string). See
+		// parseFlexibleTime for the accepted formats.
+		LastCooked sql.NullString
 		AvgRating  float64
 	}
 	err := db.Table("recipes").
-		Select("recipes.id as id, last_cooked.max_date as last_cooked, COALESCE(avg(ratings.score), 0) as avg_rating").
+		Select("recipes.id as id, CAST(last_cooked.max_date AS TEXT) as last_cooked, COALESCE(avg(ratings.score), 0) as avg_rating").
 		Joins("LEFT JOIN ratings ON ratings.recipe_id = recipes.id AND ratings.user_id = recipes.user_id").
 		Joins(`LEFT JOIN (
 			SELECT recipe_id, max(date) as max_date FROM scheduled_meals
-			WHERE user_id = ? AND is_leftover = false GROUP BY recipe_id
-		) as last_cooked ON last_cooked.recipe_id = recipes.id`, userID).
+			WHERE user_id = ? AND is_leftover = false AND date < ? GROUP BY recipe_id
+		) as last_cooked ON last_cooked.recipe_id = recipes.id`, userID, weekStart).
 		Where("recipes.user_id = ? AND recipes.archived_at IS NULL", userID).
 		Group("recipes.id, last_cooked.max_date").
 		Scan(&rows).Error
@@ -267,54 +335,20 @@ func recipePoolLeastRecentlyCooked(db *gorm.DB, userID string) ([]string, error)
 		return nil, err
 	}
 
-	// Sort client-side: NULL/never-cooked first (oldest possible),
-	// then oldest-cooked-first, then by rating descending as a tiebreak.
-	for i := 1; i < len(rows); i++ {
-		j := i
-		for j > 0 && lessRecipeRank(rows[j], rows[j-1]) {
-			rows[j], rows[j-1] = rows[j-1], rows[j]
-			j--
+	pool := make([]recipeCandidate, 0, len(rows))
+	for _, r := range rows {
+		c := recipeCandidate{ID: r.ID, AvgRating: r.AvgRating}
+		if c.AvgRating > 0 && c.stars() <= 1 {
+			continue // 1-star recipes are never planned
 		}
+		if r.LastCooked.Valid {
+			if t, ok := parseFlexibleTime(r.LastCooked.String); ok {
+				c.LastCooked = &t
+			}
+		}
+		pool = append(pool, c)
 	}
-
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = r.ID
-	}
-	return ids, nil
-}
-
-func lessRecipeRank(a, b struct {
-	ID         string
-	LastCooked interface{}
-	AvgRating  float64
-}) bool {
-	aTime, aOK := parseLastCooked(a.LastCooked)
-	bTime, bOK := parseLastCooked(b.LastCooked)
-	if aOK != bOK {
-		return !aOK
-	}
-	if aOK && bOK && !aTime.Equal(bTime) {
-		return aTime.Before(bTime)
-	}
-	return a.AvgRating > b.AvgRating
-}
-
-// parseLastCooked normalizes recipePoolLeastRecentlyCooked's raw
-// LastCooked column value - a native time.Time (Postgres), a formatted
-// string, or []byte (some other database/sql drivers), or nil (never
-// cooked) - into a time.Time, reporting false if it's nil/unparseable.
-func parseLastCooked(v interface{}) (time.Time, bool) {
-	switch t := v.(type) {
-	case time.Time:
-		return t, true
-	case string:
-		return parseFlexibleTime(t)
-	case []byte:
-		return parseFlexibleTime(string(t))
-	default:
-		return time.Time{}, false
-	}
+	return pool, nil
 }
 
 // flexibleTimeLayouts covers the datetime string formats this package
