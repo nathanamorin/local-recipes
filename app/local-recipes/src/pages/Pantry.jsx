@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api'
 import { invalidate, setCached, useResource } from '../lib/resource'
 import { displayUnit, pluralize } from '../lib/format'
@@ -73,6 +73,14 @@ function usePantryMutations() {
         `Updated ${ing.name}`,
       )
     },
+    changeUnit: (ing, unit, quantity, threshold) => {
+      patch(ing.id, (i) => ({
+        ...i,
+        default_unit: unit,
+        stock: { ...(i.stock || {}), unit, quantity_on_hand: quantity, low_stock_threshold: threshold },
+      }))
+      return run(api.changeIngredientUnit(ing.id, { unit, quantity, threshold }), `${ing.name} now tracked in ${unit || 'count'}`)
+    },
     remove: (ing) => {
       setCached('ingredients', (list) => (list || []).filter((i) => i.id !== ing.id))
       return run(api.deleteIngredient(ing.id), `Removed ${ing.name}`)
@@ -117,12 +125,54 @@ function PantryItem({ ing, onOpen, mutations }) {
   )
 }
 
+const COMMON_UNITS = ['g', 'kg', 'oz', 'lb', 'ml', 'l', 'tsp', 'tbsp', 'cup', 'count', 'dozen', 'can', 'bunch', 'clove']
+
 function EditStockDialog({ ing, onClose, mutations }) {
-  const [qty, setQty] = useState(ing && ing.stock ? fmtQty(ing.stock.quantity_on_hand) : '0')
-  const [threshold, setThreshold] = useState(ing && ing.stock ? fmtQty(ing.stock.low_stock_threshold) : '0')
+  const originalUnit = unitOf(ing)
+  const original = {
+    qty: ing && ing.stock ? fmtQty(ing.stock.quantity_on_hand) : '0',
+    threshold: ing && ing.stock ? fmtQty(ing.stock.low_stock_threshold) : '0',
+  }
+  const [qty, setQty] = useState(original.qty)
+  const [threshold, setThreshold] = useState(original.threshold)
+  const [unitInput, setUnitInput] = useState(originalUnit)
+  const [preview, setPreview] = useState(null) // { unit, converted, from }
   const [confirm, setConfirm] = useState(false)
+  const newUnit = unitInput.trim()
+  const unitChanged = newUnit.toLowerCase() !== originalUnit.trim().toLowerCase()
+
+  // Ask the server how the amounts convert (single source of truth for
+  // unit math); refill the fields, or ask for the amount when they can't.
+  useEffect(() => {
+    if (!unitChanged) {
+      setPreview(null)
+      setQty(original.qty)
+      setThreshold(original.threshold)
+      return
+    }
+    let cancelled = false
+    const t = setTimeout(() => {
+      api
+        .changeIngredientUnit(ing.id, { unit: newUnit, dry_run: true })
+        .then((p) => {
+          if (cancelled) return
+          setPreview({ unit: newUnit, converted: p.converted, from: p.from_unit, tracked: p.tracked })
+          if (p.converted && p.quantity !== undefined) setQty(fmtQty(p.quantity))
+          else if (!p.converted) setQty('')
+          if (p.threshold !== undefined) setThreshold(fmtQty(p.threshold))
+        })
+        .catch(() => !cancelled && setPreview(null))
+    }, 350)
+    return () => {
+      cancelled = true
+      clearTimeout(t)
+    }
+  }, [newUnit]) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!ing) return null
-  const unit = displayUnit(unitOf(ing))
+  const unit = displayUnit(unitChanged ? newUnit : originalUnit)
+  const needsAmount = unitChanged && preview && !preview.converted && qty === ''
+  const pending = unitChanged && (!preview || preview.unit !== newUnit)
   return (
     <>
       <Dialog
@@ -138,11 +188,7 @@ function EditStockDialog({ ing, onClose, mutations }) {
             <button type="button" className="btn btn-ghost" onClick={onClose}>
               Cancel
             </button>
-            <button
-              type="submit"
-              form="stock-form"
-              className="btn btn-primary"
-            >
+            <button type="submit" form="stock-form" className="btn btn-primary" disabled={needsAmount || pending}>
               Save
             </button>
           </>
@@ -153,14 +199,42 @@ function EditStockDialog({ ing, onClose, mutations }) {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            mutations.set(ing, Math.max(0, Number(qty) || 0), Math.max(0, Number(threshold) || 0))
+            if (needsAmount || pending) return
+            const q = Math.max(0, Number(qty) || 0)
+            const t = Math.max(0, Number(threshold) || 0)
+            if (unitChanged) mutations.changeUnit(ing, newUnit, q, t)
+            else mutations.set(ing, q, t)
             onClose()
           }}
         >
           {ing.category && <p className="muted dialog-subtitle">{ing.category}</p>}
           <label className="field">
+            <span className="field-label">Unit</span>
+            <input
+              value={unitInput}
+              onChange={(e) => setUnitInput(e.target.value)}
+              list="pantry-units"
+              placeholder="count"
+              autoComplete="off"
+            />
+            <datalist id="pantry-units">
+              {COMMON_UNITS.map((u) => (
+                <option key={u} value={u} />
+              ))}
+            </datalist>
+            {unitChanged && preview && preview.unit === newUnit && (
+              <span className={`field-hint ${preview.converted ? '' : 'field-warn'}`}>
+                {!preview.tracked
+                  ? `Will be tracked in ${newUnit || 'count'}.`
+                  : preview.converted
+                    ? `Converted from ${original.qty} ${displayUnit(preview.from) || ''}`.trim() + '.'
+                    : `${displayUnit(preview.from) || 'count'} can't be converted to ${newUnit || 'count'} — enter the amount you have in ${newUnit || 'count'}.`}
+              </span>
+            )}
+          </label>
+          <label className={`field ${needsAmount ? 'has-error' : ''}`}>
             <span className="field-label">On hand{unit ? ` (${unit})` : ''}</span>
-            <input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.]/g, ''))} autoFocus />
+            <input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.]/g, ''))} autoFocus={!unitChanged} />
           </label>
           <label className="field">
             <span className="field-label">Warn me when at or below</span>

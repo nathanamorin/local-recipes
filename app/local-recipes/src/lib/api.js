@@ -71,6 +71,7 @@ export const api = {
   deleteIngredient: (id) => request(`/ingredients/${enc(id)}`, { method: 'DELETE' }),
   adjustStock: (id, delta, unit) => request(`/ingredients/${enc(id)}/stock`, { method: 'PUT', body: { delta, unit } }),
   setStock: (id, quantity, unit) => request(`/ingredients/${enc(id)}/stock`, { method: 'PUT', body: { quantity, unit } }),
+  changeIngredientUnit: (id, change) => request(`/ingredients/${enc(id)}/unit`, { method: 'PUT', body: change }),
   setLowStockThreshold: (id, threshold) =>
     request(`/ingredients/${enc(id)}/low-stock-threshold`, { method: 'PUT', body: { threshold } }),
 

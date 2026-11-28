@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
 	"github.com/nathanamorin/local-recipes/internal/recipes"
+	"gorm.io/gorm"
 	"k8s.io/klog/v2"
 )
 
@@ -127,10 +129,50 @@ func (h *Handler) UpdateIngredientStock(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "either delta or quantity is required"})
 	}
 	if err != nil {
-		klog.Errorf("error updating stock: %s", err)
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return stockError(c, err, "error updating stock")
 	}
 	return c.JSON(http.StatusOK, stock)
+}
+
+// stockError maps pantry errors to HTTP responses.
+func stockError(c echo.Context, err error, logMsg string) error {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "ingredient not found"})
+	case errors.Is(err, recipes.ErrIncompatibleUnit):
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+	klog.Errorf("%s: %s", logMsg, err)
+	return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+}
+
+type changeUnitRequest struct {
+	Unit      string   `json:"unit"`
+	Quantity  *float64 `json:"quantity"`
+	Threshold *float64 `json:"threshold"`
+	DryRun    bool     `json:"dry_run"`
+}
+
+// ChangeIngredientUnit godoc
+// @Summary      Change the unit a pantry item is tracked in
+// @Description  On-hand quantity and low-stock threshold are converted when the units are compatible (g <-> lb, cup <-> ml, count <-> dozen). Otherwise quantity is required. dry_run previews the conversion without saving.
+// @Tags         ingredients
+// @Accept       json
+// @Produce      json
+// @Param        ingredient_id  path  string             true  "Ingredient ID"
+// @Param        body           body  changeUnitRequest  true  "New unit (plus optional quantity/threshold in it)"
+// @Success      200  {object}  recipes.UnitChange
+// @Router       /ingredients/{ingredient_id}/unit [put]
+func (h *Handler) ChangeIngredientUnit(c echo.Context) error {
+	var req changeUnitRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+	change, err := recipes.ChangeIngredientUnit(h.db, currentUserID(c), c.Param("ingredient_id"), req.Unit, req.Quantity, req.Threshold, req.DryRun)
+	if err != nil {
+		return stockError(c, err, "error changing unit")
+	}
+	return c.JSON(http.StatusOK, change)
 }
 
 type lowStockThresholdRequest struct {

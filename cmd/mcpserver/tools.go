@@ -256,13 +256,54 @@ func cookRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 	}
 }
 
+// --- change_ingredient_unit ---
+
+type changeUnitArgs struct {
+	Ingredient string   `json:"ingredient" jsonschema:"Name of the pantry ingredient, e.g. 'flour'"`
+	Unit       string   `json:"unit" jsonschema:"New unit to track it in, e.g. 'g', 'lb', 'cup', 'count', 'dozen'"`
+	Quantity   *float64 `json:"quantity,omitempty" jsonschema:"Amount on hand in the new unit. Only needed when the old unit can't be converted (e.g. cups to grams); otherwise it's converted automatically"`
+	DryRun     bool     `json:"dry_run,omitempty" jsonschema:"If true, only report what the converted amounts would be"`
+}
+
+func changeIngredientUnitTool() mcp.Tool {
+	return mcp.NewTool("change_ingredient_unit",
+		mcp.WithDescription("Change the unit a pantry ingredient is tracked in (e.g. flour from g to lb). The on-hand amount and low-stock threshold are converted exactly when the units measure the same thing (weight, volume, or count/dozen); between weight and volume a quantity in the new unit must be given."),
+		mcp.WithInputSchema[changeUnitArgs](),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithIdempotentHintAnnotation(true),
+		mcp.WithOpenWorldHintAnnotation(false),
+	)
+}
+
+func changeIngredientUnitHandler(db *gorm.DB) server.ToolHandlerFunc {
+	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, err := userIDFromContext(ctx)
+		if err != nil {
+			return toolError(err)
+		}
+		var args changeUnitArgs
+		if err := request.BindArguments(&args); err != nil {
+			return toolError(err)
+		}
+		ing, err := recipes.FindIngredientByName(db, userID, args.Ingredient)
+		if err != nil {
+			return toolError(fmt.Errorf("no pantry ingredient named %q (see list_ingredients)", args.Ingredient))
+		}
+		change, err := recipes.ChangeIngredientUnit(db, userID, ing.ID, args.Unit, args.Quantity, nil, args.DryRun)
+		if err != nil {
+			return toolError(err)
+		}
+		return structuredResult(change)
+	}
+}
+
 // --- log_ingredient_stock ---
 
 type logIngredientStockArgs struct {
 	Ingredient string   `json:"ingredient" jsonschema:"Ingredient name, e.g. 'eggs'. Created automatically if it doesn't exist yet"`
 	Delta      float64  `json:"delta,omitempty" jsonschema:"Relative change in quantity on hand: negative after using some up (e.g. -2), positive after buying more (e.g. 12). Mutually exclusive with quantity"`
 	Quantity   *float64 `json:"quantity,omitempty" jsonschema:"Absolute quantity now on hand (e.g. after a pantry recount). Mutually exclusive with delta"`
-	Unit       string   `json:"unit,omitempty" jsonschema:"Unit for the quantity, e.g. 'cup', 'count', 'g'"`
+	Unit       string   `json:"unit,omitempty" jsonschema:"Unit of the delta/quantity, e.g. 'cup', 'count', 'g'. Converted to the unit the pantry tracks the ingredient in (cups to ml, kg to g, dozen to count); incompatible units (cups vs grams) are rejected. Omit to use the tracked unit"`
 }
 
 func logIngredientStockTool() mcp.Tool {

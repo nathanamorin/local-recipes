@@ -88,6 +88,16 @@ func DeleteIngredient(db *gorm.DB, userID, ingredientID string) error {
 	})
 }
 
+// FindIngredientByName looks up one of userID's ingredients by name (same
+// normalization as FindOrCreateIngredient) without creating it.
+func FindIngredientByName(db *gorm.DB, userID, name string) (*Ingredient, error) {
+	var ing Ingredient
+	if err := db.Where("user_id = ? AND normalized_name = ?", userID, normalizeIngredientName(name)).Preload("Stock").First(&ing).Error; err != nil {
+		return nil, err
+	}
+	return &ing, nil
+}
+
 // ErrIncompatibleUnit is returned when a quantity's unit can't be
 // converted to the pantry item's unit (e.g. cups vs grams - converting
 // needs the ingredient's density).
@@ -277,6 +287,13 @@ func ChangeIngredientUnit(db *gorm.DB, userID, ingredientID, newUnit string, qua
 // is surfaced by ListLowStock. Creates the stock row (at zero on-hand) if
 // the ingredient has no stock history yet.
 func SetLowStockThreshold(db *gorm.DB, userID, ingredientID string, threshold float64) error {
+	var n int64
+	if err := db.Model(&Ingredient{}).Where("user_id = ? AND id = ?", userID, ingredientID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return gorm.ErrRecordNotFound
+	}
 	var stock IngredientStock
 	err := db.Where("user_id = ? AND ingredient_id = ?", userID, ingredientID).First(&stock).Error
 	if err == gorm.ErrRecordNotFound {

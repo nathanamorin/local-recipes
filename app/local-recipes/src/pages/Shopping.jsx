@@ -234,8 +234,15 @@ export default function Shopping() {
   const [amounts, setAmount, clearAmounts] = useStoredAmounts(`shopping-amounts:${to}`)
   // What gets added to the pantry is exactly what the row shows: your
   // edited amount, otherwise the rounded-up suggestion.
-  const qtyOf = (i) =>
-    amounts[i.ingredient_id] !== undefined ? amounts[i.ingredient_id] : suggestedNumber(i.quantity, i.unit)
+  // Edits remember the unit they were made in, so changing the pantry
+  // item's unit (e.g. count -> dozen) drops a now-meaningless edit.
+  const overrideFor = (i) => {
+    const o = amounts[i.ingredient_id]
+    if (o === undefined) return undefined
+    if (typeof o === 'number') return o // edits saved before units were stored
+    return (o.u || '') === (i.unit || '') ? o.q : undefined
+  }
+  const qtyOf = (i) => (overrideFor(i) !== undefined ? overrideFor(i) : suggestedNumber(i.quantity, i.unit))
   const [adding, setAdding] = useState(false)
   const [showUntracked, setShowUntracked] = useState(true)
 
@@ -349,8 +356,8 @@ export default function Shopping() {
                 item={i}
                 checked={checked.has(i.ingredient_id)}
                 onToggle={() => toggle(i.ingredient_id)}
-                override={amounts[i.ingredient_id]}
-                onAmountChange={(v) => setAmount(i.ingredient_id, v)}
+                override={overrideFor(i)}
+                onAmountChange={(v) => setAmount(i.ingredient_id, v === null ? null : { q: v, u: i.unit || '' })}
               />
             ))}
           </ul>
@@ -373,8 +380,8 @@ export default function Shopping() {
                 item={i}
                 checked={checked.has(i.ingredient_id)}
                 onToggle={() => toggle(i.ingredient_id)}
-                override={amounts[i.ingredient_id]}
-                onAmountChange={(v) => setAmount(i.ingredient_id, v)}
+                override={overrideFor(i)}
+                onAmountChange={(v) => setAmount(i.ingredient_id, v === null ? null : { q: v, u: i.unit || '' })}
               />
                 ))}
               </ul>

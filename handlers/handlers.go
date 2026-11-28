@@ -100,6 +100,7 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.DELETE("/ingredients/:ingredient_id", h.DeleteIngredient)
 	g.PUT("/ingredients/:ingredient_id/stock", h.UpdateIngredientStock)
 	g.PUT("/ingredients/:ingredient_id/low-stock-threshold", h.SetLowStockThreshold)
+	g.PUT("/ingredients/:ingredient_id/unit", h.ChangeIngredientUnit)
 
 	g.GET("/schedule/config", h.GetScheduleConfig)
 	g.PUT("/schedule/config", h.SaveScheduleConfig)
