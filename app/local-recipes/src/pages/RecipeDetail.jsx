@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from '../lib/api'
 import { getCached, invalidate, setCached, useResource } from '../lib/resource'
-import { displayUnit, formatMinutes, formatQuantity, totalMinutes } from '../lib/format'
+import { displayUnit, formatMinutes, formatQuantity, friendlyVolume, totalMinutes } from '../lib/format'
 import { stripIngredientsSection } from '../lib/markdown'
 import { Icon } from '../components/Icon'
 import { archiveRecipe, restoreRecipe } from '../lib/recipeActions'
@@ -322,6 +322,14 @@ function fmtStock(n, unit) {
   return u ? `${q} ${u}` : String(q)
 }
 
+// Deltas read better in kitchen terms: 0.01 cup -> "½ tsp".
+function fmtDelta(n, unit) {
+  const f = friendlyVolume(n, unit)
+  const q = formatQuantity(f.q, f.unit) || String(Math.round(f.q * 100) / 100)
+  const u = displayUnit(f.unit)
+  return u ? `${q} ${u}` : q
+}
+
 // Preview (dry run) then apply one batch's worth of pantry deductions,
 // with an Undo that re-adds exactly what was removed.
 function CookDialog({ open, onClose, recipe, servings }) {
@@ -404,7 +412,7 @@ function CookDialog({ open, onClose, recipe, servings }) {
               {changes.map((c) => (
                 <li key={c.ingredient_id + c.before}>
                   <span className="cook-name">{c.name}</span>
-                  <span className="cook-delta">−{fmtStock(c.quantity, c.unit)}</span>
+                  <span className="cook-delta">−{fmtDelta(c.quantity, c.unit)}</span>
                   <span className="cook-after">
                     {fmtStock(c.before, c.unit)} → <strong>{fmtStock(c.after, c.unit)}</strong>
                     {c.short && <span className="pill pill-warn">not enough</span>}

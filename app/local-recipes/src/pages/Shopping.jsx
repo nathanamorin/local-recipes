@@ -3,16 +3,21 @@ import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { invalidate, useResource } from '../lib/resource'
 import { addDays, isSameDay, relativeWeek, startOfWeek, toDateParam, weekLabel } from '../lib/dates'
-import { displayUnit, formatQuantity, pluralize } from '../lib/format'
+import { displayUnit, formatQuantity, pluralize, usesFractions } from '../lib/format'
 import { Icon } from '../components/Icon'
 import { useToast } from '../components/Toast'
 import { EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui'
 
-// Round purchase amounts up so the list never under-buys (0.31 cup -> ⅓).
+// Round purchase amounts up so the list never under-buys: kitchen units
+// to the next ⅛ (0.96 cup -> 1 cup), others to whole numbers from 10 up.
 function buyAmount(q, unit) {
   if (!q) return ''
   const u = displayUnit(unit)
-  const rounded = q >= 10 ? Math.ceil(q) : Math.ceil(q * 100) / 100
+  const rounded = usesFractions(unit)
+    ? Math.ceil(q * 8 - 1e-6) / 8
+    : q >= 10
+      ? Math.ceil(q - 1e-6)
+      : Math.ceil(q * 100 - 1e-6) / 100
   const amount = formatQuantity(rounded, unit) || String(rounded)
   return u ? `${amount} ${u}` : amount
 }

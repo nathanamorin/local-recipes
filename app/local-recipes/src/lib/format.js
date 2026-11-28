@@ -20,6 +20,18 @@ const FRACTION_UNITS = new Set([
   'piece', 'pieces', 'slice', 'slices', 'bunch', 'large', 'medium', 'small', 'egg', 'eggs',
 ])
 
+export function usesFractions(unit = '') {
+  return FRACTION_UNITS.has(unit.trim().toLowerCase())
+}
+
+// Small cup/tbsp amounts read better in smaller spoons: 0.01 cup -> ½ tsp.
+export function friendlyVolume(q, unit = '') {
+  const u = unit.trim().toLowerCase()
+  if (['cup', 'cups', 'c'].includes(u) && q < 0.25) return friendlyVolume(q * 16, 'tbsp')
+  if (['tbsp', 'tablespoon', 'tablespoons'].includes(u) && q < 1) return { q: q * 3, unit: 'tsp' }
+  return { q, unit }
+}
+
 export function formatQuantity(value, unit = '') {
   if (!value || value <= 0) return ''
   const u = unit.trim().toLowerCase()
