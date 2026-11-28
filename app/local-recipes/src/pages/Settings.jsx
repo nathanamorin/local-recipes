@@ -8,6 +8,7 @@ import { Icon } from '../components/Icon'
 import { ConfirmDialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { EmptyState, ErrorState, PageHeader, RecipeCover, Skeleton } from '../components/ui'
+import { useInstallPrompt } from '../lib/pwa'
 
 function AccountCard() {
   const { data: user } = useResource('me', api.getCurrentUser)
@@ -136,11 +137,61 @@ function ArchivedRecipes() {
   )
 }
 
+function InstallCard() {
+  const toast = useToast()
+  const { canPrompt, installed, ios, prompt } = useInstallPrompt()
+  let body
+  if (installed) {
+    body = <p className="muted">You're using the installed app.</p>
+  } else if (canPrompt) {
+    body = (
+      <>
+        <p className="muted">Add Recipes to your home screen or dock. It opens in its own window and works offline for recipes you've viewed.</p>
+        <button
+          className="btn btn-primary"
+          onClick={async () => {
+            const outcome = await prompt()
+            if (outcome === 'accepted') toast('Recipes installed')
+          }}
+        >
+          <Icon name="plus" size={18} /> Install app
+        </button>
+      </>
+    )
+  } else if (ios) {
+    body = (
+      <ol className="install-steps">
+        <li>
+          Tap <strong>Share</strong> in Safari's toolbar.
+        </li>
+        <li>
+          Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.
+        </li>
+      </ol>
+    )
+  } else {
+    body = (
+      <p className="muted">
+        Use your browser's <strong>Install</strong> option (the icon in the address bar, or the menu) to add Recipes as an app.
+      </p>
+    )
+  }
+  return (
+    <section className="settings-section" aria-labelledby="install-heading">
+      <div className="settings-section-head">
+        <h2 id="install-heading">Install app</h2>
+      </div>
+      <div className="card install-card">{body}</div>
+    </section>
+  )
+}
+
 export default function Settings() {
   return (
     <div className="page page-narrow settings">
       <PageHeader title="Settings" />
       <AccountCard />
+      <InstallCard />
       <ArchivedRecipes />
     </div>
   )

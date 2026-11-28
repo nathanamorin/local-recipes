@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 
 	"github.com/ardanlabs/conf/v3"
 	"github.com/labstack/echo/v4"
@@ -79,14 +78,8 @@ func main() {
 		return c.NoContent(http.StatusOK)
 	})
 
-	// Serve static files and fall back to index.html for SPA client-side routes.
-	e.GET("/*", func(c echo.Context) error {
-		p := filepath.Join(cfg.StaticDir, c.Param("*"))
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return c.File(p)
-		}
-		return c.File(filepath.Join(cfg.StaticDir, "index.html"))
-	})
+	// Serve the built SPA (see static.go).
+	e.GET("/*", staticHandler(cfg.StaticDir))
 
 	if err := e.Start(cfg.Addr); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)

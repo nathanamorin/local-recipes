@@ -2805,3 +2805,25 @@ textarea:disabled {
     width: 44px;
   }
 }
+
+/* Install card */
+.install-card {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+.install-steps {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  color: var(--ink-2);
+}
+
+/* Installed app: keep the header clear of the status bar / notch. */
+@media (display-mode: standalone) {
+  .topbar {
+    padding-top: env(safe-area-inset-top);
+  }
+}
