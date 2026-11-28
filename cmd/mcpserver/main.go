@@ -25,6 +25,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/nathanamorin/local-recipes/internal/identity"
 	"github.com/nathanamorin/local-recipes/internal/recipes"
+	"github.com/nathanamorin/local-recipes/internal/safefetch"
 	"gorm.io/gorm"
 	"k8s.io/klog/v2"
 )
@@ -41,6 +42,14 @@ type appConfig struct {
 	OIDCJWKSURL string   `conf:"help:JWKS URL; defaults to <issuer>/.well-known/jwks.json"`
 	ResourceURL string   `conf:"help:this server's public MCP endpoint URL; the access token audience (oidc mode)"`
 	OAuthScopes []string `conf:"default:openid;profile;offline_access,help:scopes advertised to MCP clients"`
+	FilesDir    string   `conf:"default:data/files,help:directory recipe images are stored in (shared with the web server)"`
+	S3Host      string   `conf:"env:S3_HOST,help:S3 endpoint host for recipe images (unset: store them in FilesDir)"`
+	S3Port      string   `conf:"env:S3_PORT,help:S3 endpoint port"`
+	S3Bucket    string   `conf:"env:S3_BUCKET,help:S3 bucket for recipe images"`
+	S3AccessKey string   `conf:"env:S3_ACCESS_KEY,noprint"`
+	S3SecretKey string   `conf:"env:S3_SECRET_KEY,noprint,mask"`
+	S3Region    string   `conf:"env:S3_REGION,default:us-east-1"`
+	S3TLS       bool     `conf:"env:S3_TLS,default:false,help:use HTTPS to reach the S3 endpoint"`
 }
 
 // userIDContextKey is how the per-request user ID (resolved from
@@ -89,7 +98,19 @@ func main() {
 	mcpServer := server.NewMCPServer("local-recipes", build,
 		server.WithToolCapabilities(true),
 	)
-	registerTools(mcpServer, db)
+	files, storeDesc, err := recipes.OpenFileStore(context.Background(), recipes.StorageConfig{
+		Dir: cfg.FilesDir, S3Host: cfg.S3Host, S3Port: cfg.S3Port, S3Bucket: cfg.S3Bucket,
+		S3AccessKey: cfg.S3AccessKey, S3SecretKey: cfg.S3SecretKey, S3Region: cfg.S3Region, S3TLS: cfg.S3TLS,
+	})
+	if err != nil {
+		klog.Fatalf("opening file store: %s", err)
+	}
+	klog.Infof("recipe images stored in %s", storeDesc)
+	registerTools(mcpServer, deps{
+		db:      db,
+		files:   files,
+		fetcher: safefetch.New(recipes.MaxFileBytes),
+	})
 
 	mcpHandler := server.NewStreamableHTTPServer(mcpServer,
 		server.WithHTTPContextFunc(withUserContext),
@@ -131,9 +152,23 @@ func newMux(cfg appConfig, mcpHandler http.Handler) (*http.ServeMux, error) {
 	return mux, nil
 }
 
-func registerTools(s *server.MCPServer, db *gorm.DB) {
-	s.AddTool(importRecipeTool(), importRecipeHandler(db))
-	s.AddTool(updateRecipeTool(), updateRecipeHandler(db))
+// deps are what tool handlers need beyond the request itself.
+type deps struct {
+	db      *gorm.DB
+	files   recipes.FileStore
+	fetcher recipes.URLFetcher
+}
+
+func registerTools(s *server.MCPServer, d deps) {
+	db := d.db
+	s.AddTool(importRecipeTool(), importRecipeHandler(d))
+	s.AddTool(updateRecipeTool(), updateRecipeHandler(d))
+	s.AddTool(listRecipeImagesTool(), listRecipeImagesHandler(d))
+	s.AddTool(uploadRecipeImageTool(), uploadRecipeImageHandler(d))
+	s.AddTool(addRecipeImageFromURLTool(), addRecipeImageFromURLHandler(d))
+	s.AddTool(getRecipeImageTool(), getRecipeImageHandler(d))
+	s.AddTool(setRecipeCoverTool(), setRecipeCoverHandler(d))
+	s.AddTool(deleteRecipeImageTool(), deleteRecipeImageHandler(d))
 	s.AddTool(cookRecipeTool(), cookRecipeHandler(db))
 	s.AddTool(shoppingListTool(), shoppingListHandler(db))
 	s.AddTool(logIngredientStockTool(), logIngredientStockHandler(db))

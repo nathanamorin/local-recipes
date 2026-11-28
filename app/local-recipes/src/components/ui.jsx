@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
 import { hueFor, initialsFor } from '../lib/format'
@@ -67,23 +68,25 @@ export function Stars({ value, count, size = 14 }) {
 // generated tile so a photo-less library still looks intentional.
 export function RecipeCover({ recipe, className = '', eager = false }) {
   const hue = hueFor(recipe.title || '')
+  const [failedSrc, setFailedSrc] = useState(null)
+  const showImage = !!recipe.image_url && failedSrc !== recipe.image_url
   return (
-    <div className={`cover ${className}`} style={{ '--cover-hue': hue }}>
-      {recipe.image_url ? (
+    <div className={`cover ${className} ${showImage ? 'has-photo' : ''}`} style={{ '--cover-hue': hue }}>
+      {showImage ? (
         <img
           src={recipe.image_url}
           alt=""
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
-          referrerPolicy="no-referrer"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none'
-          }}
+          onError={() => setFailedSrc(recipe.image_url)}
         />
-      ) : null}
-      <span className="cover-initials" aria-hidden="true">
-        {initialsFor(recipe.title || '')}
-      </span>
+      ) : (
+        // Initials only when there's no photo (or it failed to load), so
+        // they never show through transparent areas of a real image.
+        <span className="cover-initials" aria-hidden="true">
+          {initialsFor(recipe.title || '')}
+        </span>
+      )}
     </div>
   )
 }

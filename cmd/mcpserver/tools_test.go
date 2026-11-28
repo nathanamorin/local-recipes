@@ -24,7 +24,7 @@ func newToolTestServer(t *testing.T) *server.MCPServer {
 		t.Fatal(err)
 	}
 	s := server.NewMCPServer("test", "test", server.WithToolCapabilities(true))
-	registerTools(s, db)
+	registerTools(s, deps{db: db, files: &recipes.DirStore{Dir: t.TempDir()}, fetcher: testFetcher{}})
 	return s
 }
 
@@ -50,10 +50,16 @@ func TestToolSchemasArePublished(t *testing.T) {
 	res := rpc(t, s, "tools/list", map[string]any{})
 
 	wantRequired := map[string][]string{
-		"import_recipe":        {"title", "body_markdown", "ingredients"},
-		"log_ingredient_stock": {"ingredient"},
-		"update_recipe":        {"recipe_id", "title", "body_markdown", "ingredients"},
-		"cook_recipe":          {"recipe_id"},
+		"import_recipe":             {"title", "body_markdown", "ingredients"},
+		"log_ingredient_stock":      {"ingredient"},
+		"update_recipe":             {"recipe_id", "title", "body_markdown", "ingredients"},
+		"cook_recipe":               {"recipe_id"},
+		"upload_recipe_image":       {"recipe_id", "data_base64"},
+		"add_recipe_image_from_url": {"recipe_id", "url"},
+		"get_recipe_image":          {"file_id"},
+		"set_recipe_cover":          {"recipe_id", "file_id"},
+		"delete_recipe_image":       {"file_id"},
+		"list_recipe_images":        {"recipe_id"},
 	}
 	seen := 0
 	for _, raw := range res["tools"].([]any) {

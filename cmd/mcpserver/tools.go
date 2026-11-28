@@ -22,15 +22,15 @@ import (
 // schema generation fail and publish an empty schema), and a field is
 // required unless its json tag has omitempty.
 type importRecipeArgs struct {
-	Title        string                 `json:"title" jsonschema:"The recipe's title"`
-	Description  string                 `json:"description,omitempty" jsonschema:"A one or two sentence summary of the dish"`
-	BodyMarkdown string                 `json:"body_markdown" jsonschema:"The full recipe body (ingredient list plus numbered instructions and any notes) formatted as Markdown"`
-	Servings     int                    `json:"servings,omitempty" jsonschema:"Number of servings this recipe makes"`
-	PrepMinutes  int                    `json:"prep_minutes,omitempty" jsonschema:"Prep time in minutes"`
-	CookMinutes  int                    `json:"cook_minutes,omitempty" jsonschema:"Cook time in minutes"`
-	SourceURL    string                 `json:"source_url,omitempty" jsonschema:"The URL this recipe was imported from, if any"`
-	ImageURL     string                 `json:"image_url,omitempty" jsonschema:"An image URL for the finished dish, if known"`
-	Ingredients  []importIngredientArgs `json:"ingredients" jsonschema:"The structured ingredient list, used to tag the recipe and cross-reference against stock levels"`
+	Title          string                 `json:"title" jsonschema:"The recipe's title"`
+	Description    string                 `json:"description,omitempty" jsonschema:"A one or two sentence summary of the dish"`
+	BodyMarkdown   string                 `json:"body_markdown" jsonschema:"The full recipe body (ingredient list plus numbered instructions and any notes) formatted as Markdown"`
+	Servings       int                    `json:"servings,omitempty" jsonschema:"Number of servings this recipe makes"`
+	PrepMinutes    int                    `json:"prep_minutes,omitempty" jsonschema:"Prep time in minutes"`
+	CookMinutes    int                    `json:"cook_minutes,omitempty" jsonschema:"Cook time in minutes"`
+	SourceURL      string                 `json:"source_url,omitempty" jsonschema:"The URL this recipe was imported from, if any"`
+	ImageSourceURL string                 `json:"image_source_url,omitempty" jsonschema:"Public http(s) URL of a photo of the finished dish. It is downloaded into the recipe's own image store and set as the cover (external image URLs are never stored)"`
+	Ingredients    []importIngredientArgs `json:"ingredients" jsonschema:"The structured ingredient list, used to tag the recipe and cross-reference against stock levels"`
 }
 
 type importIngredientArgs struct {
@@ -84,7 +84,6 @@ func (a importRecipeArgs) toInput() recipes.RecipeInput {
 		PrepMinutes:  a.PrepMinutes,
 		CookMinutes:  a.CookMinutes,
 		SourceURL:    a.SourceURL,
-		ImageURL:     a.ImageURL,
 		Ingredients:  ingredients,
 	}
 }
@@ -98,7 +97,8 @@ func importRecipeTool() mcp.Tool {
 	)
 }
 
-func importRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
+func importRecipeHandler(d deps) server.ToolHandlerFunc {
+	db := d.db
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		userID, err := userIDFromContext(ctx)
 		if err != nil {
@@ -117,7 +117,7 @@ func importRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 		if err != nil {
 			return toolError(err)
 		}
-		return structuredResult(recipe)
+		return d.withCoverFromURL(ctx, userID, recipe, args.ImageSourceURL)
 	}
 }
 
@@ -126,7 +126,8 @@ func importRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 // updateRecipeArgs replaces an existing recipe wholesale: every field of
 // import_recipe, plus the ID of the recipe to overwrite.
 type updateRecipeArgs struct {
-	RecipeID string `json:"recipe_id" jsonschema:"ID of the recipe to replace, from list_recipes"`
+	RecipeID    string  `json:"recipe_id" jsonschema:"ID of the recipe to replace, from list_recipes"`
+	ImageFileID *string `json:"image_file_id,omitempty" jsonschema:"Set the cover to one of this recipe's images (from list_recipe_images). Empty string removes the cover; omit to keep the current one"`
 	importRecipeArgs
 }
 
@@ -140,7 +141,8 @@ func updateRecipeTool() mcp.Tool {
 	)
 }
 
-func updateRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
+func updateRecipeHandler(d deps) server.ToolHandlerFunc {
+	db := d.db
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		userID, err := userIDFromContext(ctx)
 		if err != nil {
@@ -156,7 +158,9 @@ func updateRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 		if err := args.validate(); err != nil {
 			return toolError(err)
 		}
-		if _, err := recipes.UpdateRecipe(db, userID, args.RecipeID, args.toInput()); err != nil {
+		in := args.toInput()
+		in.ImageFileID = args.ImageFileID
+		if _, err := recipes.UpdateRecipe(db, userID, args.RecipeID, in); err != nil {
 			return toolError(err)
 		}
 		// Re-read so the result includes resolved ingredients, like import_recipe.
@@ -164,7 +168,7 @@ func updateRecipeHandler(db *gorm.DB) server.ToolHandlerFunc {
 		if err != nil {
 			return toolError(err)
 		}
-		return structuredResult(recipe)
+		return d.withCoverFromURL(ctx, userID, recipe, args.ImageSourceURL)
 	}
 }
 

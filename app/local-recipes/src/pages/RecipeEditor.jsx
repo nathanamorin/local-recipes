@@ -9,6 +9,7 @@ import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
 import { useToast } from '../components/Toast'
 import { ErrorState, PageHeader, Skeleton } from '../components/ui'
+import { PhotoManager } from '../components/PhotoManager'
 
 let rowSeq = 0
 const newRow = (r = {}) => ({ key: ++rowSeq, name: '', quantity: '', unit: '', notes: '', optional: false, ...r })
@@ -21,7 +22,7 @@ const emptyForm = () => ({
   prep_minutes: '',
   cook_minutes: '',
   source_url: '',
-  image_url: '',
+  image_file_id: '',
   ingredients: [newRow()],
 })
 
@@ -43,7 +44,7 @@ function toForm(recipe) {
     prep_minutes: recipe.prep_minutes ? String(recipe.prep_minutes) : '',
     cook_minutes: recipe.cook_minutes ? String(recipe.cook_minutes) : '',
     source_url: recipe.source_url || '',
-    image_url: recipe.image_url || '',
+    image_file_id: recipe.image_file_id || '',
     ingredients: rows.length ? rows : [newRow()],
   }
 }
@@ -58,7 +59,7 @@ function toPayload(form) {
     prep_minutes: Math.round(num(form.prep_minutes)),
     cook_minutes: Math.round(num(form.cook_minutes)),
     source_url: form.source_url.trim(),
-    image_url: form.image_url.trim(),
+    image_file_id: form.image_file_id,
     ingredients: form.ingredients
       .filter((i) => i.name.trim())
       .map((i) => ({
@@ -295,6 +296,7 @@ export default function RecipeEditor({ mode }) {
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
+  const [pendingPhotos, setPendingPhotos] = useState([])
   const titleRef = useRef(null)
 
   useEffect(() => {
@@ -331,7 +333,6 @@ export default function RecipeEditor({ mode }) {
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
   const titleError = submitted && !form.title.trim() ? 'Give your recipe a name' : null
-  const imageOk = /^https?:\/\//i.test(form.image_url.trim())
 
   const onSubmit = async (e) => {
     e.preventDefault()
@@ -343,8 +344,25 @@ export default function RecipeEditor({ mode }) {
     setSaving(true)
     try {
       const payload = toPayload(form)
+      if (!isEdit) payload.image_file_id = '' // a new recipe has no files yet
       const saved = isEdit ? await api.updateRecipe(recipeId, payload) : await api.createRecipe(payload)
-      setInitial(JSON.stringify(payload))
+      setInitial(JSON.stringify(toPayload(form)))
+      if (!isEdit && pendingPhotos.length) {
+        // Upload queued photos now that the recipe exists, then set the cover.
+        const ids = {}
+        const failed = []
+        for (const p of pendingPhotos) {
+          try {
+            const f = p.file ? await api.uploadRecipeFile(saved.id, p.file) : await api.addRecipeFileFromURL(saved.id, p.url)
+            ids[p.key] = f.id
+          } catch (err) {
+            failed.push(`${p.label}: ${err.message}`)
+          }
+        }
+        const coverFileId = ids[form.image_file_id]
+        if (coverFileId) await api.setRecipeImage(saved.id, coverFileId)
+        if (failed.length) toast(`Some photos weren't added — ${failed.join('; ')}`, { tone: 'error', duration: 8000 })
+      }
       invalidate('recipes')
       invalidate(`recipe:${saved.id}`)
       if (isEdit) setCached(`recipe:${saved.id}`, (prev) => ({ ...(prev || {}), ...saved }))
@@ -410,17 +428,18 @@ export default function RecipeEditor({ mode }) {
 
       <section className="card form-section" aria-labelledby="sec-source">
         <h2 id="sec-source" className="form-section-title">
-          Source &amp; photo
+          Photos &amp; source
         </h2>
-        <div className="field-grid field-grid-2">
-          <Field label="Source URL">
-            <input type="url" inputMode="url" value={form.source_url} onChange={set('source_url')} placeholder="https://" />
-          </Field>
-          <Field label="Photo URL">
-            <input type="url" inputMode="url" value={form.image_url} onChange={set('image_url')} placeholder="https://" />
-          </Field>
-        </div>
-        {imageOk && <img className="image-preview" src={form.image_url.trim()} alt="Recipe photo preview" referrerPolicy="no-referrer" />}
+        <PhotoManager
+          recipeId={isEdit ? recipeId : null}
+          coverId={form.image_file_id}
+          onCoverChange={(id) => setForm((f) => ({ ...f, image_file_id: id }))}
+          pending={pendingPhotos}
+          setPending={setPendingPhotos}
+        />
+        <Field label="Source URL">
+          <input type="url" inputMode="url" value={form.source_url} onChange={set('source_url')} placeholder="https://" />
+        </Field>
       </section>
 
       <div className="savebar">

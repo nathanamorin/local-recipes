@@ -7,6 +7,7 @@ package handlers
 import (
 	"github.com/labstack/echo/v4"
 	"github.com/nathanamorin/local-recipes/internal/identity"
+	"github.com/nathanamorin/local-recipes/internal/recipes"
 	"gorm.io/gorm"
 )
 
@@ -15,6 +16,17 @@ type Handler struct {
 	db              *gorm.DB
 	profiles        *identity.ProfileFetcher
 	pictureTemplate string
+	files           recipes.FileStore
+	fetcher         recipes.URLFetcher
+}
+
+// WithFiles enables the recipe file API, storing bytes in store and
+// fetching "from URL" imports with fetcher (which must be SSRF-safe).
+func WithFiles(store recipes.FileStore, fetcher recipes.URLFetcher) Option {
+	return func(h *Handler) {
+		h.files = store
+		h.fetcher = fetcher
+	}
 }
 
 // WithPictureURLTemplate sets a {sub} URL template for the user's
@@ -69,6 +81,15 @@ func (h *Handler) Register(e *echo.Echo) {
 	g.POST("/recipes/:recipe_id/archive", h.ArchiveRecipe)
 	g.POST("/recipes/:recipe_id/restore", h.RestoreRecipe)
 	g.POST("/recipes/:recipe_id/cook", h.CookRecipe)
+
+	if h.files != nil {
+		g.GET("/recipes/:recipe_id/files", h.ListRecipeFiles)
+		g.POST("/recipes/:recipe_id/files", h.UploadRecipeFile)
+		g.POST("/recipes/:recipe_id/files/from-url", h.AddRecipeFileFromURL)
+		g.PUT("/recipes/:recipe_id/image", h.SetRecipeImage)
+		g.GET("/files/:file_id", h.GetFile)
+		g.DELETE("/files/:file_id", h.DeleteFile)
+	}
 	g.GET("/shopping", h.GetShoppingList)
 	g.GET("/recipes/:recipe_id/rating", h.GetRecipeRating)
 	g.PUT("/recipes/:recipe_id/rating", h.RateRecipe)

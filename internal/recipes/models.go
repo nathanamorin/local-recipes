@@ -27,19 +27,26 @@ import (
 // react-markdown), and is trivial for an LLM to produce when importing a
 // recipe via the MCP server.
 type Recipe struct {
-	ID           string    `json:"id" gorm:"primaryKey"`
-	UserID       string    `json:"-" gorm:"index:idx_recipes_user,priority:1"`
-	Title        string    `json:"title" gorm:"index:idx_recipes_user,priority:2"`
-	Slug         string    `json:"slug" gorm:"uniqueIndex:idx_recipes_user_slug,priority:2"`
-	Description  string    `json:"description"`
-	BodyMarkdown string    `json:"body_markdown" gorm:"type:text"`
-	Servings     int       `json:"servings"`
-	PrepMinutes  int       `json:"prep_minutes"`
-	CookMinutes  int       `json:"cook_minutes"`
-	SourceURL    string    `json:"source_url"`
-	ImageURL     string    `json:"image_url"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string `json:"id" gorm:"primaryKey"`
+	UserID       string `json:"-" gorm:"index:idx_recipes_user,priority:1"`
+	Title        string `json:"title" gorm:"index:idx_recipes_user,priority:2"`
+	Slug         string `json:"slug" gorm:"uniqueIndex:idx_recipes_user_slug,priority:2"`
+	Description  string `json:"description"`
+	BodyMarkdown string `json:"body_markdown" gorm:"type:text"`
+	Servings     int    `json:"servings"`
+	PrepMinutes  int    `json:"prep_minutes"`
+	CookMinutes  int    `json:"cook_minutes"`
+	SourceURL    string `json:"source_url"`
+	// LegacyImageURL is the old free-form external image URL column,
+	// kept only so MigrateLegacyImages can move those images into the file
+	// store. New images are always uploaded files (ImageFileID).
+	LegacyImageURL string `json:"-" gorm:"column:image_url"`
+	// ImageFileID is the cover image: one of this recipe's RecipeFiles.
+	ImageFileID *string `json:"image_file_id,omitempty" gorm:"index"`
+	// ImageURL is where the cover is served, derived from ImageFileID.
+	ImageURL  string    `json:"image_url,omitempty" gorm:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 	// ArchivedAt is set when the user archives (soft-removes) a recipe.
 	// Archived recipes are hidden from the library, the meal planner's
 	// pool and the MCP tools, but keep their ingredients and ratings so
@@ -53,6 +60,14 @@ type Recipe struct {
 	// still letting them round-trip through JSON for API responses.
 	AverageRating float64 `json:"average_rating,omitempty" gorm:"-"`
 	RatingCount   int     `json:"rating_count,omitempty" gorm:"-"`
+}
+
+func (r *Recipe) AfterFind(*gorm.DB) error {
+	r.ImageURL = ""
+	if r.ImageFileID != nil && *r.ImageFileID != "" {
+		r.ImageURL = fileURL(*r.ImageFileID)
+	}
+	return nil
 }
 
 // Ingredient is a named ingredient a user's recipes can be tagged with,
@@ -162,5 +177,6 @@ func AutoMigrate(db *gorm.DB) error {
 		&Rating{},
 		&MealScheduleConfig{},
 		&ScheduledMeal{},
+		&RecipeFile{},
 	)
 }

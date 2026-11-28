@@ -46,6 +46,18 @@ export const api = {
   listArchivedRecipes: () => request('/recipes?archived=true').then((d) => d.recipes || []),
   archiveRecipe: (id) => request(`/recipes/${enc(id)}/archive`, { method: 'POST' }),
   restoreRecipe: (id) => request(`/recipes/${enc(id)}/restore`, { method: 'POST' }),
+  listRecipeFiles: (id) => request(`/recipes/${enc(id)}/files`).then((d) => d.files || []),
+  uploadRecipeFile: async (id, file) => {
+    const body = new FormData()
+    body.append('file', file)
+    const res = await fetch(`${API_PREFIX}/recipes/${enc(id)}/files`, { method: 'POST', body })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new ApiError((data && data.error) || `Upload failed (${res.status})`, res.status)
+    return data
+  },
+  addRecipeFileFromURL: (id, url) => request(`/recipes/${enc(id)}/files/from-url`, { method: 'POST', body: { url } }),
+  setRecipeImage: (id, fileId) => request(`/recipes/${enc(id)}/image`, { method: 'PUT', body: { file_id: fileId } }),
+  deleteFile: (fileId) => request(`/files/${enc(fileId)}`, { method: 'DELETE' }),
   cookRecipe: (id, servings, dryRun) =>
     request(`/recipes/${enc(id)}/cook`, { method: 'POST', body: { servings, dry_run: dryRun } }),
   getShoppingList: (from, to) => request(`/shopping?from=${enc(from)}&to=${enc(to)}`),

@@ -38,15 +38,30 @@ func (h *Handler) ListRecipes(c echo.Context) error {
 }
 
 type recipeRequest struct {
-	Title        string                    `json:"title"`
-	Description  string                    `json:"description"`
-	BodyMarkdown string                    `json:"body_markdown"`
-	Servings     int                       `json:"servings"`
-	PrepMinutes  int                       `json:"prep_minutes"`
-	CookMinutes  int                       `json:"cook_minutes"`
-	SourceURL    string                    `json:"source_url"`
-	ImageURL     string                    `json:"image_url"`
-	Ingredients  []recipes.IngredientInput `json:"ingredients"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	BodyMarkdown string `json:"body_markdown"`
+	Servings     int    `json:"servings"`
+	PrepMinutes  int    `json:"prep_minutes"`
+	CookMinutes  int    `json:"cook_minutes"`
+	SourceURL    string `json:"source_url"`
+	// ImageFileID sets the cover to one of the recipe's uploaded files
+	// (omit to keep it, "" to clear). External image URLs aren't accepted.
+	ImageFileID *string `json:"image_file_id"`
+	// ImageURL is rejected if set; it's here only to give a clear error.
+	ImageURL    string                    `json:"image_url"`
+	Ingredients []recipes.IngredientInput `json:"ingredients"`
+}
+
+const imageURLRejected = "image_url is no longer accepted: upload the image (POST /api/recipes/{id}/files or /files/from-url) and set image_file_id"
+
+// imageURLError rejects an external image URL unless it's just the
+// read-only URL the API itself returned for the current cover.
+func (r recipeRequest) imageURLError() bool {
+	if r.ImageURL == "" {
+		return false
+	}
+	return r.ImageFileID == nil || r.ImageURL != "/api/files/"+*r.ImageFileID
 }
 
 func (r recipeRequest) toInput() recipes.RecipeInput {
@@ -58,7 +73,7 @@ func (r recipeRequest) toInput() recipes.RecipeInput {
 		PrepMinutes:  r.PrepMinutes,
 		CookMinutes:  r.CookMinutes,
 		SourceURL:    r.SourceURL,
-		ImageURL:     r.ImageURL,
+		ImageFileID:  r.ImageFileID,
 		Ingredients:  r.Ingredients,
 	}
 }
@@ -75,6 +90,9 @@ func (h *Handler) AddRecipe(c echo.Context) error {
 	var req recipeRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+	if req.imageURLError() {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": imageURLRejected})
 	}
 	recipe, err := recipes.CreateRecipe(h.db, currentUserID(c), req.toInput())
 	if err != nil {
@@ -118,6 +136,9 @@ func (h *Handler) UpdateRecipe(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 	}
+	if req.imageURLError() {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": imageURLRejected})
+	}
 	recipe, err := recipes.UpdateRecipe(h.db, currentUserID(c), c.Param("recipe_id"), req.toInput())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "recipe not found"})
@@ -137,7 +158,13 @@ func (h *Handler) UpdateRecipe(c echo.Context) error {
 // @Success      200  {object}  map[string]string
 // @Router       /recipes/{recipe_id} [delete]
 func (h *Handler) DeleteRecipe(c echo.Context) error {
-	if err := recipes.DeleteRecipe(h.db, currentUserID(c), c.Param("recipe_id")); err != nil {
+	del := func() error { return recipes.DeleteRecipe(h.db, currentUserID(c), c.Param("recipe_id")) }
+	if h.files != nil {
+		del = func() error {
+			return recipes.PurgeRecipe(c.Request().Context(), h.db, h.files, currentUserID(c), c.Param("recipe_id"))
+		}
+	}
+	if err := del(); err != nil {
 		klog.Errorf("error deleting recipe: %s", err)
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "error deleting recipe"})
 	}

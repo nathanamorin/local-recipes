@@ -42,8 +42,11 @@ type RecipeInput struct {
 	PrepMinutes  int
 	CookMinutes  int
 	SourceURL    string
-	ImageURL     string
-	Ingredients  []IngredientInput
+	// ImageFileID sets the cover image to one of the recipe's uploaded
+	// files: nil keeps the current cover, "" clears it. A new recipe has no
+	// files yet, so CreateRecipe only accepts nil/"".
+	ImageFileID *string
+	Ingredients []IngredientInput
 }
 
 // CreateRecipe creates a new recipe for userID from in, resolving (and
@@ -54,6 +57,9 @@ type RecipeInput struct {
 func CreateRecipe(db *gorm.DB, userID string, in RecipeInput) (*Recipe, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return nil, fmt.Errorf("title is required")
+	}
+	if in.ImageFileID != nil && *in.ImageFileID != "" {
+		return nil, ErrInvalidImage
 	}
 
 	recipe := &Recipe{
@@ -67,7 +73,6 @@ func CreateRecipe(db *gorm.DB, userID string, in RecipeInput) (*Recipe, error) {
 		PrepMinutes:  in.PrepMinutes,
 		CookMinutes:  in.CookMinutes,
 		SourceURL:    in.SourceURL,
-		ImageURL:     in.ImageURL,
 	}
 
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -221,7 +226,17 @@ func UpdateRecipe(db *gorm.DB, userID, recipeID string, in RecipeInput) (*Recipe
 		recipe.PrepMinutes = in.PrepMinutes
 		recipe.CookMinutes = in.CookMinutes
 		recipe.SourceURL = in.SourceURL
-		recipe.ImageURL = in.ImageURL
+		if in.ImageFileID != nil {
+			if *in.ImageFileID == "" {
+				recipe.ImageFileID = nil
+			} else {
+				if err := validateRecipeImage(tx, userID, recipeID, *in.ImageFileID); err != nil {
+					return err
+				}
+				id := *in.ImageFileID
+				recipe.ImageFileID = &id
+			}
+		}
 		if err := tx.Save(&recipe).Error; err != nil {
 			return err
 		}
@@ -283,6 +298,9 @@ func SetRecipeArchived(db *gorm.DB, userID, recipeID string, archived bool) (*Re
 func DeleteRecipe(db *gorm.DB, userID, recipeID string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("user_id = ? AND recipe_id = ?", userID, recipeID).Delete(&ScheduledMeal{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND recipe_id = ?", userID, recipeID).Delete(&RecipeFile{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("recipe_id = ?", recipeID).Delete(&RecipeIngredient{}).Error; err != nil {

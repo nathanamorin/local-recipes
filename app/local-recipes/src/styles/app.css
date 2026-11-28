@@ -2827,3 +2827,108 @@ textarea:disabled {
     padding-top: env(safe-area-inset-top);
   }
 }
+
+/* Photo manager */
+.photos {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.photo-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-3);
+}
+
+.photo-tile {
+  position: relative;
+}
+
+.photo-select {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.photo-select img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-select:hover {
+  border-color: var(--border-strong);
+}
+
+.is-cover .photo-select {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.photo-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.photo-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(20 14 8 / 0.6);
+  color: #fff;
+  opacity: 0.85;
+}
+
+.photo-remove:hover {
+  opacity: 1;
+  background: var(--danger);
+}
+
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.photo-url {
+  flex: 1 1 260px;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.photo-url input {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+/* Real photos sit on a neutral backdrop (transparent PNGs shouldn't show the
+   placeholder gradient). */
+.cover.has-photo {
+  background: var(--surface-2);
+}
