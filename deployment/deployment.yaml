@@ -94,9 +94,9 @@ spec:
 # The MCP server runs as its own Deployment/Service - it's a separate
 # transport/entrypoint onto the same database (see cmd/mcpserver), kept
 # independently scalable/restartable from the main web app, and reachable
-# at its own gated hostname so an LLM client's MCP connection goes
-# through the same Pocket ID identity gating as the web UI (see
-# k8s-deployment/deployments/networking/pocket-id-sso.yaml).
+# at its own hostname. It verifies OIDC bearer tokens itself (see
+# LOCAL_RECIPES_MCP_* in the README), so don't put it behind the web app's
+# SSO proxy - MCP clients can't follow a browser login redirect.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -189,10 +189,9 @@ spec:
       name: http
 ---
 # Example ingress for the web app - will likely differ per environment.
-# Identity for this host comes from the Istio ext_authz AuthorizationPolicy
-# (pocket-id-sso-internal in k8s-deployment/deployments/networking/
-# pocket-id-sso.yaml) injecting X-Auth-Request-User, not from anything
-# configured here.
+# Identity for this host comes from an SSO proxy in front of it (e.g.
+# oauth2-proxy via Istio ext_authz) injecting X-Auth-Request-User, not from
+# anything configured here; the app fails closed without it.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -201,7 +200,7 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: "recipes.internal.morinapps.com"
+    - host: "recipes.example.com"
       http:
         paths:
           - path: /
@@ -213,8 +212,8 @@ spec:
                   number: 8080
 ---
 # Example ingress for the MCP server - a separate host so an MCP client's
-# base URL is distinct from the web app's, while still sitting behind the
-# same Pocket ID gating.
+# base URL is distinct from the web app's. Not behind the SSO proxy (the
+# server verifies its own OIDC tokens).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -223,7 +222,7 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: "recipes-mcp.internal.morinapps.com"
+    - host: "recipes-mcp.example.com"
       http:
         paths:
           - path: /

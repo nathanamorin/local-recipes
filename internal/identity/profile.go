@@ -12,8 +12,8 @@ import (
 )
 
 // Headers oauth2-proxy sets alongside Header once a request passes the
-// gate (see headersToUpstreamOnAllow on the pocket-id-oauth2-proxy-*
-// extension providers in k8s-deployment's istiod config).
+// gate (with Istio, list them in the ext_authz extension provider's
+// headersToUpstreamOnAllow).
 const (
 	EmailHeader       = "X-Auth-Request-Email"
 	AccessTokenHeader = "X-Auth-Request-Access-Token"

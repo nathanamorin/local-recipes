@@ -116,7 +116,7 @@ curl -H "X-Auth-Request-User: dev-user" http://localhost:8080/api/recipes
 | `LOCAL_RECIPES_MCP_ADDR` | `cmd/mcpserver` | `:8090` | Listen address |
 | `LOCAL_RECIPES_MCP_DB_MAX_OPEN_CONNS` | `cmd/mcpserver` | `10` | Postgres connection pool size |
 | `LOCAL_RECIPES_MCP_AUTH_MODE` | `cmd/mcpserver` | `oidc` | `oidc` (verify bearer tokens) or `header` (trust `X-Auth-Request-User`; local dev only) |
-| `LOCAL_RECIPES_MCP_OIDC_ISSUER` | `cmd/mcpserver` | *(required in oidc mode)* | Authorization server issuer, e.g. `https://id.internal.morinapps.com` |
+| `LOCAL_RECIPES_MCP_OIDC_ISSUER` | `cmd/mcpserver` | *(required in oidc mode)* | Authorization server issuer, e.g. `https://id.example.com` |
 | `LOCAL_RECIPES_MCP_OIDC_JWKS_URL` | `cmd/mcpserver` | `<issuer>/.well-known/jwks.json` | Token signing keys |
 | `LOCAL_RECIPES_MCP_RESOURCE_URL` | `cmd/mcpserver` | *(required in oidc mode)* | Public MCP endpoint URL; the required token audience |
 | `LOCAL_RECIPES_MCP_OAUTH_SCOPES` | `cmd/mcpserver` | `openid;profile;offline_access` | Scopes advertised to MCP clients |
@@ -152,8 +152,8 @@ below). Then, e.g. in Claude Desktop's
 ```json
 "local-recipes": {
   "command": "npx",
-  "args": ["-y", "mcp-remote@0.16.5", "https://recipes-mcp.internal.morinapps.com/mcp", "3334",
-           "--resource", "https://recipes-mcp.internal.morinapps.com/mcp",
+  "args": ["-y", "mcp-remote@0.16.5", "https://recipes-mcp.example.com/mcp", "3334",
+           "--resource", "https://recipes-mcp.example.com/mcp",
            "--static-oauth-client-info", "{\"client_id\":\"<client id>\"}"]
 }
 ```
@@ -172,17 +172,16 @@ For local development, `LOCAL_RECIPES_MCP_AUTH_MODE=header` (set in
 
 ## Deployment
 
-`deployment/deployment.yaml` provisions (per the conventions in the
-sibling `k8s-deployment` repo): a Namespace, a single-instance
+`deployment/deployment.yaml` provisions: a Namespace, a single-instance
 CloudNativePG `Cluster` ("database") shared by both binaries, Deployments
 + Services for the API server and MCP server, and example Ingresses. Both
 Deployments read the Postgres connection string from the CNPG-managed
 `database-app` Secret's `uri` key (appending `?sslmode=disable`, matching
 local-podcasts/finance-tracker's in-cluster TLS posture).
 
-To actually route traffic through Pocket ID identity gating, add the web
-hostname (`recipes.internal.morinapps.com` in the example Ingresses) -
-but *not* the MCP hostname, which does its own OAuth - to the
-`pocket-id-sso-internal` `AuthorizationPolicy` in
-`k8s-deployment/deployments/networking/pocket-id-sso.yaml` - this repo
-intentionally doesn't modify that shared cluster config itself.
+The web app has no login of its own: put its hostname
+(`recipes.example.com` in the example Ingresses) behind an SSO proxy that
+injects `X-Auth-Request-User` (e.g. oauth2-proxy as an Istio/Envoy
+ext_authz provider, backed by Pocket ID or another OIDC provider). Do
+*not* gate the MCP hostname that way - it does its own OAuth (see above).
+That gating lives in your cluster's ingress config, not in this repo.

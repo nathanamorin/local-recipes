@@ -1,8 +1,7 @@
 // Package identity centralizes how local-recipes resolves the current
 // user's identity from the X-Auth-Request-User header that Istio's
-// ext_authz gating injects once a request has passed the pocket-id-sso
-// AuthorizationPolicy at the Gateway (see
-// k8s-deployment/deployments/networking/pocket-id-sso.yaml). Both the
+// ext_authz gating (e.g. oauth2-proxy in front of Pocket ID or another
+// OIDC provider) injects once a request has passed the SSO gate. Both the
 // public HTTP API (handlers) and the MCP server use this package so the
 // two front doors resolve identity - and therefore which per-user MySQL
 // database a request is routed to - identically.
